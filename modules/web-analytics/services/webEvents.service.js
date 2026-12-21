@@ -28,9 +28,9 @@ import {
 } from '../../analytics-core/keyEvents.js';
 import { CHANNEL_LABELS } from '../../analytics-core/channels.js';
 import {
-  getAuthenticatedWorkspaceId,
-  getWorkspaceWebsites,
-} from '../../analytics-core/workspace.js';
+  getAuthenticatedOwnerId,
+  getOwnerWebsites,
+} from '../../analytics-core/ownership.js';
 import { bumpWebDataVersion } from './webDataVersion.service.js';
 import { conversionCountsByName } from './webConversions.service.js';
 
@@ -50,13 +50,13 @@ const discoverySince = () => new Date(Date.now() - DISCOVERY_DAYS * DAY_MS);
 // Access
 // ---------------------------------------------------------------------------
 export const requireWebsite = async (req, domainId) => {
-  const workspaceId = getAuthenticatedWorkspaceId(req);
-  const websites = await getWorkspaceWebsites(workspaceId);
+  const ownerId = getAuthenticatedOwnerId(req);
+  const websites = await getOwnerWebsites(ownerId);
   const website = websites.find((item) => item.domainId === String(domainId || ''));
   if (!website) throw ApiError.forbidden('Website access denied');
   return {
     website,
-    workspaceId: String(workspaceId),
+    ownerId: String(ownerId),
     userId: req.user?.userId ? String(req.user.userId) : null,
   };
 };
@@ -313,7 +313,7 @@ const assertNameAvailable = async (domainId, name, exceptId = null) => {
   }
 };
 
-export const createDefinition = async ({ domainId, workspaceId, userId }, input) => {
+export const createDefinition = async ({ domainId, ownerId, userId }, input) => {
   const { value, errors } = normalizeDefinition(input);
   if (errors) throw validationError(errors);
   if ((await AnalyticsCustomEvent.countDocuments({ domainId })) >= MAX_DEFINITIONS_PER_WEBSITE) {
@@ -326,7 +326,7 @@ export const createDefinition = async ({ domainId, workspaceId, userId }, input)
     const created = await AnalyticsCustomEvent.create({
       ...value,
       domainId,
-      workspaceId,
+      ownerId,
       status: input.status === 'paused' ? 'paused' : 'active',
       createdBy: userId,
       updatedBy: userId,

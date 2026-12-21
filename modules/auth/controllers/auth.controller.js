@@ -53,7 +53,6 @@ export const me = asyncHandler(async (req, res) => {
         name: req.userData.name,
         email: req.userData.email,
         role: req.userData.role || 'owner',
-        workspace: req.userData.workspace,
       },
     },
   });

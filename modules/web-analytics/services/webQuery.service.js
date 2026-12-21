@@ -3,10 +3,10 @@ import { resolveDateRange, resolvePreviousDateRange } from '../../../utils/analy
 import { buildOwnHosts } from '../../analytics-core/channels.js';
 import { cleanText, resolveTimezone } from '../../analytics-core/params.js';
 import {
-  getAuthenticatedWorkspaceId,
-  getWorkspaceWebsites,
+  getAuthenticatedOwnerId,
+  getOwnerWebsites,
   scopeWebsites,
-} from '../../analytics-core/workspace.js';
+} from '../../analytics-core/ownership.js';
 import { DIMENSIONS, FILTER_OPERATORS, INTERVALS, SORT_KEYS } from './webDimensions.js';
 
 const WEB_PRESETS = Object.freeze([
@@ -109,11 +109,11 @@ const resolveInterval = (requested, range) => {
 };
 
 export const buildWebQuery = async (req) => {
-  const workspaceObjectId = getAuthenticatedWorkspaceId(req);
+  const ownerObjectId = getAuthenticatedOwnerId(req);
   const params = req.query || {};
   const timezone = resolveTimezone(params.timezone);
 
-  const websites = await getWorkspaceWebsites(workspaceObjectId);
+  const websites = await getOwnerWebsites(ownerObjectId);
   const requestedDomainId = cleanText(params.domainId);
   const website = requestedDomainId
     ? scopeWebsites(websites, requestedDomainId)[0]
@@ -140,7 +140,7 @@ export const buildWebQuery = async (req) => {
   const limit = Math.min(Math.max(toInt(params.limit, DEFAULT_LIMIT), 1), MAX_LIMIT);
 
   return {
-    workspaceId: String(workspaceObjectId),
+    ownerId: String(ownerObjectId),
     timezone,
     websites,
     website,
@@ -170,7 +170,7 @@ export const requireDimension = (query) => {
 const rangeOf = (range) => (range ? { start: range.start, end: range.end } : null);
 
 export const queryCacheParts = (query, extra = {}) => ({
-  workspaceId: query.workspaceId,
+  ownerId: query.ownerId,
   domainId: query.domainId,
   timezone: query.timezone,
   current: rangeOf(query.currentRange),

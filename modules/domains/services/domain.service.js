@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import { ApiError } from '../../../common/errors/ApiError.js';
 import { redisClient } from '../../../config/redis.js';
-import { getAuthenticatedWorkspaceId } from '../../analytics-core/workspace.js';
+import { getAuthenticatedOwnerId } from '../../analytics-core/ownership.js';
 import { DomainRepository } from '../repositories/domain.repository.js';
 import {
   buildVerificationInstructions,
@@ -72,19 +72,19 @@ export const buildTrackingScript = (domain) => {
 
 export class DomainService {
   static async list(req) {
-    const workspaceId = String(getAuthenticatedWorkspaceId(req));
-    const domains = await DomainRepository.listByWorkspace(workspaceId);
+    const ownerId = String(getAuthenticatedOwnerId(req));
+    const domains = await DomainRepository.listByOwner(ownerId);
     return domains.map((domain) => serializeDomain(domain));
   }
 
   static async register(req, body) {
-    const workspaceId = String(getAuthenticatedWorkspaceId(req));
+    const ownerId = String(getAuthenticatedOwnerId(req));
     const createdBy = req.user?.userId || req.user?._id;
     const { host, domain_url } = normalizeDomainInput(body.domainUrl);
 
-    const existing = await DomainRepository.findByWorkspaceAndHost(workspaceId, host);
+    const existing = await DomainRepository.findByOwnerAndHost(ownerId, host);
     if (existing) {
-      throw ApiError.conflict(`Domain "${host}" is already registered in this workspace.`);
+      throw ApiError.conflict(`Domain "${host}" is already registered in your account.`);
     }
 
     const domain = await DomainRepository.create({
@@ -96,7 +96,7 @@ export class DomainService {
       verificationToken: newVerificationToken(),
       verificationStatus: 'pending',
       verificationMethod: body.verificationMethod || 'dns_txt',
-      workspaceId,
+      ownerId,
       createdBy,
       isActive: true,
       isEcommerce: Boolean(body.isEcommerce),
@@ -108,8 +108,8 @@ export class DomainService {
   }
 
   static async getById(req, domainId) {
-    const workspaceId = String(getAuthenticatedWorkspaceId(req));
-    const domain = await DomainRepository.findByDomainIdAndWorkspace(domainId, workspaceId, {
+    const ownerId = String(getAuthenticatedOwnerId(req));
+    const domain = await DomainRepository.findByDomainIdAndOwner(domainId, ownerId, {
       includeSecrets: true,
     });
     if (!domain) throw ApiError.notFound('Domain not found');
@@ -117,24 +117,24 @@ export class DomainService {
   }
 
   static async update(req, domainId, body) {
-    const workspaceId = String(getAuthenticatedWorkspaceId(req));
-    const updated = await DomainRepository.updateByDomainId(domainId, workspaceId, body);
+    const ownerId = String(getAuthenticatedOwnerId(req));
+    const updated = await DomainRepository.updateByDomainId(domainId, ownerId, body);
     if (!updated) throw ApiError.notFound('Domain not found');
     await invalidateDomainCache(domainId);
     return serializeDomain(updated);
   }
 
   static async remove(req, domainId) {
-    const workspaceId = String(getAuthenticatedWorkspaceId(req));
-    const deleted = await DomainRepository.deleteByDomainId(domainId, workspaceId);
+    const ownerId = String(getAuthenticatedOwnerId(req));
+    const deleted = await DomainRepository.deleteByDomainId(domainId, ownerId);
     if (!deleted) throw ApiError.notFound('Domain not found');
     await invalidateDomainCache(domainId);
     return { domainId, deleted: true };
   }
 
   static async verify(req, domainId, body = {}) {
-    const workspaceId = String(getAuthenticatedWorkspaceId(req));
-    const domain = await DomainRepository.findByDomainIdAndWorkspace(domainId, workspaceId, {
+    const ownerId = String(getAuthenticatedOwnerId(req));
+    const domain = await DomainRepository.findByDomainIdAndOwner(domainId, ownerId, {
       includeSecrets: true,
     });
     if (!domain) throw ApiError.notFound('Domain not found');
@@ -147,7 +147,7 @@ export class DomainService {
     });
 
     const now = new Date();
-    const updated = await DomainRepository.updateByDomainId(domainId, workspaceId, {
+    const updated = await DomainRepository.updateByDomainId(domainId, ownerId, {
       verificationMethod: method,
       verificationStatus: result.verified ? 'verified' : 'failed',
       verifiedAt: result.verified ? now : domain.verifiedAt,
@@ -167,8 +167,8 @@ export class DomainService {
   }
 
   static async getTrackingScript(req, domainId) {
-    const workspaceId = String(getAuthenticatedWorkspaceId(req));
-    const domain = await DomainRepository.findByDomainIdAndWorkspace(domainId, workspaceId, {
+    const ownerId = String(getAuthenticatedOwnerId(req));
+    const domain = await DomainRepository.findByDomainIdAndOwner(domainId, ownerId, {
       includeSecrets: true,
     });
     if (!domain) throw ApiError.notFound('Domain not found');
@@ -176,8 +176,8 @@ export class DomainService {
   }
 
   static async rotateTrackingKey(req, domainId) {
-    const workspaceId = String(getAuthenticatedWorkspaceId(req));
-    const updated = await DomainRepository.updateByDomainId(domainId, workspaceId, {
+    const ownerId = String(getAuthenticatedOwnerId(req));
+    const updated = await DomainRepository.updateByDomainId(domainId, ownerId, {
       trackingKey: newTrackingKey(),
     });
     if (!updated) throw ApiError.notFound('Domain not found');

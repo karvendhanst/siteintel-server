@@ -37,14 +37,14 @@ export async function getLimits(_req, res) {
 }
 
 export async function createAudit(req, res) {
-  const result = await service.startAudit(req.body, req.user?.workspaceId);
+  const result = await service.startAudit(req.body, req.user.userId);
   res.status(result.deduplicated ? 200 : 202).json(result);
 }
 
 export async function listAudits(req, res) {
   const q = parseQuery(historyQuerySchema, req.query);
   const filter = {};
-  if (req.user?.workspaceId) filter.workspaceId = req.user.workspaceId;
+  filter.ownerId = req.user.userId;
   if (q.projectId) filter.projectId = q.projectId;
   if (q.status) filter.status = q.status;
   const audits = await Audit.find(filter, { robotsTxt: 0, throttleState: 0 })
@@ -75,8 +75,10 @@ export async function streamAllAuditEvents(req, res) {
 
   sendEvent('connected', { ok: true });
 
-  const onGlobalEvent = (msg) => {
+  const onGlobalEvent = async (msg) => {
     if (projectId && msg.projectId && msg.projectId !== projectId) return;
+    const auditId = msg.auditId || msg.payload?.auditId;
+    if (!/^[a-f0-9]{24}$/i.test(String(auditId)) || !await Audit.exists({ _id: String(auditId), ownerId: req.user.userId, ...(projectId && { projectId }) }).catch(() => false)) return;
     sendEvent(msg.type || 'audit.change', msg);
   };
 
@@ -105,13 +107,13 @@ export async function streamAllAuditEvents(req, res) {
 }
 
 export async function getAudit(req, res) {
-  const audit = await service.getAuditOrThrow(req.params.auditId, req.user?.workspaceId);
+  const audit = await service.getAuditOrThrow(req.params.auditId, req.user.userId);
   res.json(queries.auditView(audit));
 }
 
 export async function streamAuditEvents(req, res) {
   const auditId = String(req.params.auditId);
-  const audit = await service.getAuditOrThrow(auditId, req.user?.workspaceId);
+  const audit = await service.getAuditOrThrow(auditId, req.user.userId);
 
   res.writeHead(200, {
     'Content-Type': 'text/event-stream',
@@ -179,12 +181,12 @@ export async function streamAuditEvents(req, res) {
 }
 
 export async function getAuditSummary(req, res) {
-  const audit = await service.getAuditOrThrow(req.params.auditId, req.user?.workspaceId);
+  const audit = await service.getAuditOrThrow(req.params.auditId, req.user.userId);
   res.json(await queries.auditSummary(audit));
 }
 
 export async function getAuditProgress(req, res) {
-  const audit = await service.getAuditOrThrow(req.params.auditId, req.user?.workspaceId);
+  const audit = await service.getAuditOrThrow(req.params.auditId, req.user.userId);
   res.json({
     audit: queries.auditView(audit),
     recentPages: await queries.recentPages(audit._id),
@@ -192,18 +194,18 @@ export async function getAuditProgress(req, res) {
 }
 
 export async function getPageMap(req, res) {
-  const audit = await service.getAuditOrThrow(req.params.auditId, req.user?.workspaceId);
+  const audit = await service.getAuditOrThrow(req.params.auditId, req.user.userId);
   res.json(await queries.pageMap(audit._id));
 }
 
 export async function listIssues(req, res) {
-  const audit = await service.getAuditOrThrow(req.params.auditId, req.user?.workspaceId);
+  const audit = await service.getAuditOrThrow(req.params.auditId, req.user.userId);
   const q = parseQuery(issuesQuerySchema, req.query);
   res.json(await queries.listIssues(audit._id, q));
 }
 
 export async function downloadIssuesCsv(req, res) {
-  const audit = await service.getAuditOrThrow(req.params.auditId, req.user?.workspaceId);
+  const audit = await service.getAuditOrThrow(req.params.auditId, req.user.userId);
   res.setHeader('Content-Type', 'text/csv; charset=utf-8');
   res.setHeader('Content-Disposition', `attachment; filename="audit-${audit._id}-issues.csv"`);
   res.write('severity,issue_type,title,page_url,details\n');
@@ -217,26 +219,26 @@ export async function downloadIssuesCsv(req, res) {
 }
 
 export async function listPages(req, res) {
-  const audit = await service.getAuditOrThrow(req.params.auditId, req.user?.workspaceId);
+  const audit = await service.getAuditOrThrow(req.params.auditId, req.user.userId);
   const q = parseQuery(pagesQuerySchema, req.query);
   res.json(await queries.listPages(audit._id, q));
 }
 
 export async function getPage(req, res) {
-  const audit = await service.getAuditOrThrow(req.params.auditId, req.user?.workspaceId);
+  const audit = await service.getAuditOrThrow(req.params.auditId, req.user.userId);
   const detail = await queries.pageDetail(audit._id, req.params.pageId);
   if (!detail) throw createError(404, 'Page not found in this audit.');
   res.json(detail);
 }
 
 export async function listLighthouse(req, res) {
-  const audit = await service.getAuditOrThrow(req.params.auditId, req.user?.workspaceId);
+  const audit = await service.getAuditOrThrow(req.params.auditId, req.user.userId);
   const q = parseQuery(lighthouseQuerySchema, req.query);
   res.json(await queries.listLighthouse(audit._id, q));
 }
 
 export async function getLighthouseRun(req, res) {
-  const audit = await service.getAuditOrThrow(req.params.auditId, req.user?.workspaceId);
+  const audit = await service.getAuditOrThrow(req.params.auditId, req.user.userId);
   const result = await queries.lighthouseResult(audit._id, req.params.runId);
   if (!result) throw createError(404, 'Lighthouse result not found.');
   res.json(result);
@@ -245,7 +247,7 @@ export async function getLighthouseRun(req, res) {
 export async function getLighthouseReport(req, res) {
   const format = req.params.format;
   if (format !== 'html' && format !== 'json') throw createError(404, 'Unknown report format.');
-  const audit = await service.getAuditOrThrow(req.params.auditId, req.user?.workspaceId);
+  const audit = await service.getAuditOrThrow(req.params.auditId, req.user.userId);
   const result = await queries.lighthouseResult(audit._id, req.params.runId);
   const fileId = format === 'html' ? result?.reportHtmlFileId : result?.reportJsonFileId;
   if (!fileId) throw createError(404, 'No stored report for this run.');
@@ -274,7 +276,7 @@ export async function getLighthouseReport(req, res) {
 }
 
 export async function getLighthouseScreenshots(req, res) {
-  const audit = await service.getAuditOrThrow(req.params.auditId, req.user?.workspaceId);
+  const audit = await service.getAuditOrThrow(req.params.auditId, req.user.userId);
   const result = await queries.lighthouseResult(audit._id, req.params.runId);
   if (!result) throw createError(404, 'Lighthouse result not found.');
 
@@ -317,14 +319,14 @@ export async function getLighthouseScreenshots(req, res) {
 }
 
 export async function getCrawlability(req, res) {
-  const audit = await service.getAuditOrThrow(req.params.auditId, req.user?.workspaceId);
+  const audit = await service.getAuditOrThrow(req.params.auditId, req.user.userId);
   res.json(await queries.crawlabilityReport(audit));
 }
 
 export async function cancelAudit(req, res) {
-  res.status(202).json(await service.cancelAudit(req.params.auditId, req.user?.workspaceId));
+  res.status(202).json(await service.cancelAudit(req.params.auditId, req.user.userId));
 }
 
 export async function deleteAudit(req, res) {
-  res.json(await service.deleteAudit(req.params.auditId, req.user?.workspaceId));
+  res.json(await service.deleteAudit(req.params.auditId, req.user.userId));
 }

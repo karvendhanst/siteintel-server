@@ -1,4 +1,3 @@
-import mongoose, { Types } from 'mongoose';
 import { ApiError } from '../common/errors/ApiError.js';
 
 export const ANALYTICS_SECTIONS = Object.freeze({
@@ -13,17 +12,6 @@ export const ANALYTICS_SECTIONS = Object.freeze({
 });
 
 export const PERMISSION_DENIED_CODE = 'ANALYTICS_PERMISSION_DENIED';
-
-const PRIVILEGE_COLLECTION = 'profile_previleges';
-
-const isSuperAdmin = (userData) =>
-  userData?.isSuperAdmin === true ||
-  (userData?.profile?.auth_name || userData?.role) === 'super_admin';
-
-const toObjectId = (value) => {
-  const id = value?._id || value;
-  return id && Types.ObjectId.isValid(String(id)) ? new Types.ObjectId(String(id)) : null;
-};
 
 const normalize = (privilege) => ({
   sections: Object.fromEntries(
@@ -40,38 +28,19 @@ const normalize = (privilege) => ({
   manageConnections: privilege?.connections?.manage_connections === true,
 });
 
-const ALL_GRANTED = Object.freeze({
-  superAdmin: true,
+const OWNER_PERMISSIONS = Object.freeze({
+  superAdmin: false,
   sections: Object.fromEntries(
     Object.entries(ANALYTICS_SECTIONS).map(([section, actions]) => [
       section,
-      Object.fromEntries(actions.map((action) => [action, true])),
+      Object.fromEntries(actions.map((action) => [action, ['website_analytics','site_audit'].includes(section)])),
     ])
   ),
-  manageConnections: true,
+  manageConnections: false,
 });
 
-const findAdminPrivilege = async (profileId, workspaceId) => {
-  const collection = mongoose.connection.collection(PRIVILEGE_COLLECTION);
-  const projection = { analytics_reports: 1, connections: 1 };
-  const base = { productname: 'admin', profileId, productId: null };
-
-  if (workspaceId) {
-    const own = await collection.findOne({ ...base, workspaceId }, { projection });
-    if (own) return own;
-  }
-  return collection.findOne({ ...base, workspaceId: null }, { projection });
-};
-
-export const loadAnalyticsPermissions = async (userData) => {
-  if (isSuperAdmin(userData)) return ALL_GRANTED;
-
-  const profileId = toObjectId(userData?.profile);
-  const workspaceId = toObjectId(userData?.workspaceId || userData?.workspace?._id);
-  if (!profileId) return { superAdmin: false, ...normalize(null) };
-
-  return { superAdmin: false, ...normalize(await findAdminPrivilege(profileId, workspaceId)) };
-};
+export const loadAnalyticsPermissions = async (user) =>
+  user?._id ? OWNER_PERMISSIONS : normalize(null);
 
 export const hasAnalyticsPermission = (permissions, section, action = 'view') => {
   if (permissions?.superAdmin) return true;

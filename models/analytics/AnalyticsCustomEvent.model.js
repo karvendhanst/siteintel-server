@@ -14,7 +14,7 @@ const conditionSchema = new mongoose.Schema(
 const analyticsCustomEventSchema = new mongoose.Schema(
   {
     domainId: { type: String, required: true },
-    workspaceId: { type: String, required: true },
+    ownerId: { type: String, required: true },
     name: { type: String, required: true, trim: true, lowercase: true },
     conditions: { type: [conditionSchema], default: [] },
     copyParams: { type: Boolean, default: true },

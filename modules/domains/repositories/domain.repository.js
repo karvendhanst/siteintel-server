@@ -1,16 +1,16 @@
 import AnalyticsDomain from '../../../models/analytics/AnalyticsDomain.model.js';
 
 export class DomainRepository {
-  static async listByWorkspace(workspaceId) {
-    return AnalyticsDomain.find({ workspaceId: String(workspaceId) })
+  static async listByOwner(ownerId) {
+    return AnalyticsDomain.find({ ownerId: String(ownerId) })
       .sort({ createdAt: -1 })
       .lean();
   }
 
-  static async findByDomainIdAndWorkspace(domainId, workspaceId, { includeSecrets = false } = {}) {
+  static async findByDomainIdAndOwner(domainId, ownerId, { includeSecrets = false } = {}) {
     const query = AnalyticsDomain.findOne({
       domainId: String(domainId),
-      workspaceId: String(workspaceId),
+      ownerId: String(ownerId),
     });
     if (includeSecrets) query.select('+trackingKey +verificationToken');
     return query.lean();
@@ -22,9 +22,9 @@ export class DomainRepository {
     return query.lean();
   }
 
-  static async findByWorkspaceAndHost(workspaceId, host) {
+  static async findByOwnerAndHost(ownerId, host) {
     return AnalyticsDomain.findOne({
-      workspaceId: String(workspaceId),
+      ownerId: String(ownerId),
       host: String(host).toLowerCase(),
     }).lean();
   }
@@ -34,18 +34,18 @@ export class DomainRepository {
     return created.toObject();
   }
 
-  static async updateByDomainId(domainId, workspaceId, update) {
+  static async updateByDomainId(domainId, ownerId, update) {
     return AnalyticsDomain.findOneAndUpdate(
-      { domainId: String(domainId), workspaceId: String(workspaceId) },
+      { domainId: String(domainId), ownerId: String(ownerId) },
       { $set: update },
       { new: true }
     ).lean();
   }
 
-  static async deleteByDomainId(domainId, workspaceId) {
+  static async deleteByDomainId(domainId, ownerId) {
     return AnalyticsDomain.findOneAndDelete({
       domainId: String(domainId),
-      workspaceId: String(workspaceId),
+      ownerId: String(ownerId),
     }).lean();
   }
 }

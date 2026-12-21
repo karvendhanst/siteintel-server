@@ -18,7 +18,7 @@ export const LIGHTHOUSE_CATEGORIES = ['performance', 'accessibility', 'best-prac
 
 const auditSchema = new Schema(
   {
-    workspaceId: { type: Schema.Types.ObjectId, default: null, index: true },
+    ownerId: { type: Schema.Types.ObjectId, required: true, index: true },
     projectId: { type: String, default: null },
     requestId: { type: String, default: undefined },
     startUrl: { type: String, required: true },
@@ -61,7 +61,8 @@ const auditSchema = new Schema(
 );
 auditSchema.index({ createdAt: -1 });
 auditSchema.index({ status: 1, createdAt: -1 });
-auditSchema.index({ requestId: 1 }, { unique: true, sparse: true });
+auditSchema.index({ ownerId: 1, createdAt: -1 });
+auditSchema.index({ ownerId: 1, requestId: 1 }, { unique: true, partialFilterExpression: { requestId: { $type: 'string' } } });
 
 const auditPageSchema = new Schema(
   {

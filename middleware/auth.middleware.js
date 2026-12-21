@@ -35,21 +35,17 @@ export const updateUserLastSeen = async (userId) => {
 
 const attachAuth = (req, authData) => {
   const userId = new Types.ObjectId(String(authData._id));
-  const workspaceId = new Types.ObjectId(String(authData.workspace._id));
   const sessionId = authData.sessionId;
 
   req.userData = {
     ...authData,
     userId,
-    workspaceId,
     sessionId,
   };
 
   req.user = {
     userId,
     _id: userId,
-    workspace_id: workspaceId,
-    workspaceId,
     sessionId,
   };
 };
@@ -101,9 +97,7 @@ export const isAuth = async (req, _res, next) => {
     if (['suspend', 'deleted', 'inactive'].includes(user.status || '')) {
       return next(createError(401, 'User account is not active'));
     }
-    if (!user.workspace || !Types.ObjectId.isValid(String(user.workspace))) {
-      return next(createError(400, 'Workspace ID missing'));
-    }
+
 
     const responseData = {
       _id: user._id,
@@ -112,11 +106,6 @@ export const isAuth = async (req, _res, next) => {
       role: user.role || 'owner',
       status: user.status,
       sessionId: dbSession._id,
-      workspace: {
-        id: user.workspace,
-        _id: user.workspace,
-        name: user.workspaceName || 'Default Workspace',
-      },
     };
 
     try {

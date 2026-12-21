@@ -2,18 +2,19 @@ import mongoose from 'mongoose';
 import { ApiError } from '../../common/errors/ApiError.js';
 import AnalyticsDomain from '../../models/analytics/AnalyticsDomain.model.js';
 
-export const getAuthenticatedWorkspaceId = (req) => {
-  const workspaceId = req.user?.workspaceId || req.user?.workspace_id;
-  if (!workspaceId || !mongoose.Types.ObjectId.isValid(workspaceId)) {
-    throw ApiError.badRequest('Workspace ID is required.');
+export const getAuthenticatedOwnerId = (req) => {
+  const ownerId = req.user?.userId;
+  if (!ownerId || !mongoose.Types.ObjectId.isValid(ownerId)) {
+    throw ApiError.badRequest('Owner ID is required.');
   }
-  return new mongoose.Types.ObjectId(String(workspaceId));
+  return new mongoose.Types.ObjectId(String(ownerId));
 };
 
-export const getWorkspaceWebsites = async (workspaceObjectId) => {
+export const getOwnerWebsites = async (ownerObjectId) => {
   const domains = await AnalyticsDomain.find({
-    workspaceId: String(workspaceObjectId),
+    ownerId: String(ownerObjectId),
     isActive: true,
+    verificationStatus: 'verified',
   })
     .select('_id domainId domainName domain_url host verificationStatus verifiedAt isActive')
     .sort({ createdAt: -1 })

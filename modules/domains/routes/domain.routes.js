@@ -25,7 +25,7 @@ const rateLimitVerify = async (req, _res, next) => {
     if (redisClient.status === 'wait') await redisClient.connect();
     const max = Math.max(Number(10), 1);
     const windowSeconds = Math.max(Number(60), 1);
-    const key = `analytics:verify:rate:${req.params.domainId}:${req.user?.workspaceId || 'anon'}`;
+    const key = `analytics:verify:rate:${req.params.domainId}:${req.user.userId || 'anon'}`;
     const count = await redisClient.incr(key);
     if (count === 1) await redisClient.expire(key, windowSeconds);
     if (count > max) {

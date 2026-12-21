@@ -4,16 +4,16 @@ import AnalyticsKeyEvent from '../../../models/analytics/AnalyticsKeyEvent.model
 import { markConversion, unmarkConversion } from '../../analytics-core/keyEvents.js';
 import { bumpWebDataVersion } from '../../web-analytics/services/webDataVersion.service.js';
 import {
-  getAuthenticatedWorkspaceId,
-  getWorkspaceWebsites,
-} from '../../analytics-core/workspace.js';
+  getAuthenticatedOwnerId,
+  getOwnerWebsites,
+} from '../../analytics-core/ownership.js';
 
 const EVENT_NAME = /^[a-z0-9_\-.]+$/;
 const DISCOVERY_WINDOW_MS = 90 * 24 * 60 * 60 * 1000;
 const CUSTOM_EVENT_TYPES = ['custom', 'conversion', 'click'];
 
 const allowedDomainIds = async (req) =>
-  (await getWorkspaceWebsites(getAuthenticatedWorkspaceId(req))).map((website) =>
+  (await getOwnerWebsites(getAuthenticatedOwnerId(req))).map((website) =>
     String(website.domainId)
   );
 

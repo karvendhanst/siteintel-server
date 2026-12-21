@@ -9,7 +9,7 @@ const router = express.Router();
 router.get('/issue-types', asyncHandler(ctrl.getIssueTypes));
 router.get('/limits', asyncHandler(ctrl.getLimits));
 
-// All workspace audit endpoints require unified SiteIntel session authentication
+// All account audit endpoints require unified SiteIntel session authentication
 router.use(isAuth);
 
 // Audit list & creation

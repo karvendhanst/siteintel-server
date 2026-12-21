@@ -1,5 +1,4 @@
 import crypto from 'node:crypto';
-import mongoose from 'mongoose';
 import { z } from 'zod';
 import { ApiError } from '../../../common/errors/ApiError.js';
 import { redisClient } from '../../../config/redis.js';
@@ -29,7 +28,6 @@ export const registerSchema = z.object({
   name: z.string().trim().min(1, 'Name is required').max(120),
   email: z.string().trim().email('Valid email is required').max(200),
   password: z.string().min(6, 'Password must be at least 6 characters').max(128),
-  workspaceName: z.string().trim().min(1).max(120).optional(),
 });
 
 export const loginSchema = z.object({
@@ -42,11 +40,6 @@ const serializeUser = (user) => ({
   name: user.name,
   email: user.email,
   role: user.role || 'owner',
-  workspace: {
-    _id: String(user.workspace),
-    id: String(user.workspace),
-    name: user.workspaceName || 'Default Workspace',
-  },
 });
 
 const createSession = async (userId) => {
@@ -90,15 +83,11 @@ export class AuthService {
       throw ApiError.conflict('An account with this email already exists.');
     }
 
-    const workspaceId = new mongoose.Types.ObjectId();
-    const workspaceName = input.workspaceName || `${input.name}'s Workspace`;
 
     const user = await User.create({
       name: input.name,
       email,
       passwordHash: hashPassword(input.password),
-      workspace: workspaceId,
-      workspaceName,
       role: 'owner',
       status: 'active',
     });

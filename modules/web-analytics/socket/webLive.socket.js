@@ -6,10 +6,10 @@ import { buildOwnHosts } from '../../analytics-core/channels.js';
 import { cleanText } from '../../analytics-core/params.js';
 import { countPresent } from '../../analytics-core/presence.js';
 import {
-  getAuthenticatedWorkspaceId,
-  getWorkspaceWebsites,
+  getAuthenticatedOwnerId,
+  getOwnerWebsites,
   scopeWebsites,
-} from '../../analytics-core/workspace.js';
+} from '../../analytics-core/ownership.js';
 import { buildRealtime } from '../services/webAnalytics.service.js';
 import { bumpWebDataVersion } from '../services/webDataVersion.service.js';
 
@@ -50,7 +50,7 @@ export const registerWebLiveSocket = (namespace) => {
         if (!hasAnalyticsPermission(permissions, 'website_analytics', 'view')) {
           throw new Error('You do not have permission to view Website Analytics');
         }
-        const websites = await getWorkspaceWebsites(getAuthenticatedWorkspaceId(socket));
+        const websites = await getOwnerWebsites(getAuthenticatedOwnerId(socket));
         const [website] = scopeWebsites(websites, domainId);
 
         leaveWebRooms(socket);

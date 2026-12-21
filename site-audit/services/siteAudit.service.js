@@ -1,3 +1,4 @@
+import AnalyticsDomain from '../../models/analytics/AnalyticsDomain.model.js';
 import mongoose from 'mongoose';
 import { z } from 'zod';
 import { siteAuditConfig } from '../config/siteAudit.config.js';
@@ -13,8 +14,7 @@ import { normalizeAndValidateStartUrl } from '../engine/audit/urlPolicy.js';
 import { isSiteAuditRabbitConfigured, publishAuditJob } from '../messaging/siteAuditQueue.js';
 
 export const startAuditSchema = z.object({
-  url: z.string().trim().min(1).max(2048),
-  projectId: z.string().trim().min(1).max(200).optional(),
+  projectId: z.string().trim().min(1).max(200),
   requestId: z.string().trim().min(1).max(200).optional(),
   maxPages: z.number().int().min(siteAuditConfig.audit.minPages).optional(),
   lighthouse: z
@@ -37,7 +37,21 @@ function lighthouseConfig(input = {}) {
   };
 }
 
-export async function startAudit(rawInput, workspaceId = null) {
+export async function startAudit(rawInput, ownerId) {
+  if (!mongoose.isValidObjectId(ownerId)) throw new AppError('NOT_FOUND', 'Account not found.');
+  const parsed = startAuditSchema.safeParse(rawInput);
+  if (!parsed.success || 'url' in rawInput) {
+    throw new AppError('VALIDATION_ERROR', 'Choose a registered domain and valid audit options.');
+  }
+  const input = parsed.data;
+  const domain = await AnalyticsDomain.findOne({
+    ownerId: String(ownerId),
+    domainId: input.projectId,
+    verificationStatus: 'verified',
+    isActive: true,
+  }).select('domain_url').lean();
+  if (!domain) throw new AppError('NOT_FOUND', 'Choose an active, verified domain.');
+
   if (!isSiteAuditRabbitConfigured()) {
     throw new AppError(
       'INTERNAL_ERROR',
@@ -45,10 +59,12 @@ export async function startAudit(rawInput, workspaceId = null) {
     );
   }
 
-  const input = startAuditSchema.parse(rawInput);
 
   if (input.requestId) {
-    const existing = await Audit.findOne({ requestId: input.requestId }).lean();
+    const existing = await Audit.findOne({ ownerId, requestId: input.requestId }).lean();
+    if (existing && existing.projectId !== input.projectId) {
+      throw new AppError('CONFLICT', 'Request ID already used for another domain.');
+    }
     if (existing) {
       return { auditId: String(existing._id), deduplicated: true };
     }
@@ -62,13 +78,13 @@ export async function startAudit(rawInput, workspaceId = null) {
     );
   }
 
-  const startUrl = await normalizeAndValidateStartUrl(input.url);
+  const startUrl = await normalizeAndValidateStartUrl(domain.domain_url);
   const auditId = new mongoose.Types.ObjectId();
 
   await Audit.create({
     _id: auditId,
-    workspaceId: workspaceId ? new mongoose.Types.ObjectId(String(workspaceId)) : null,
-    projectId: input.projectId ?? null,
+    ownerId,
+    projectId: input.projectId,
     requestId: input.requestId ?? undefined,
     startUrl,
     status: 'queued',
@@ -80,12 +96,10 @@ export async function startAudit(rawInput, workspaceId = null) {
   return { auditId: String(auditId), deduplicated: false };
 }
 
-export async function getAuditOrThrow(auditId, workspaceId = null) {
+export async function getAuditOrThrow(auditId, ownerId = null) {
   if (!mongoose.isValidObjectId(auditId)) throw new AppError('NOT_FOUND', 'Audit not found.');
-  const filter = { _id: auditId };
-  if (workspaceId) {
-    filter.workspaceId = new mongoose.Types.ObjectId(String(workspaceId));
-  }
+  if (!mongoose.isValidObjectId(ownerId)) throw new AppError('NOT_FOUND', 'Audit not found.');
+  const filter = { _id: auditId, ownerId };
   const audit = await Audit.findOne(filter).lean();
   if (!audit) throw new AppError('NOT_FOUND', 'Audit not found.');
   return audit;
@@ -93,8 +107,8 @@ export async function getAuditOrThrow(auditId, workspaceId = null) {
 
 const ACTIVE = new Set(['queued', 'running']);
 
-export async function cancelAudit(auditId, workspaceId = null) {
-  const audit = await getAuditOrThrow(auditId, workspaceId);
+export async function cancelAudit(auditId, ownerId = null) {
+  const audit = await getAuditOrThrow(auditId, ownerId);
 
   const flagged = await Audit.findOneAndUpdate(
     { _id: audit._id, status: { $in: [...ACTIVE] } },
@@ -103,7 +117,7 @@ export async function cancelAudit(auditId, workspaceId = null) {
   ).lean();
 
   if (!flagged) {
-    const current = await getAuditOrThrow(auditId, workspaceId);
+    const current = await getAuditOrThrow(auditId, ownerId);
     if (current.status === 'cancelling' || current.status === 'cancelled') {
       return { auditId: String(current._id), status: current.status, alreadyRequested: true };
     }
@@ -118,8 +132,8 @@ export async function cancelAudit(auditId, workspaceId = null) {
   return { auditId: String(audit._id), status: 'cancelling' };
 }
 
-export async function deleteAudit(auditId, workspaceId = null) {
-  const audit = await getAuditOrThrow(auditId, workspaceId);
+export async function deleteAudit(auditId, ownerId = null) {
+  const audit = await getAuditOrThrow(auditId, ownerId);
   if (ACTIVE.has(audit.status) || audit.status === 'cancelling') {
     await publishAuditJob({ type: 'audit.cancel', auditId: String(audit._id) }).catch(() => {});
   }

@@ -7,7 +7,7 @@ const analyticsDomainSchema = new mongoose.Schema(
     host: { type: String, required: true, trim: true, lowercase: true },
     domainId: { type: String, required: true, unique: true, index: true },
     trackingKey: { type: String, required: true, select: false },
-    workspaceId: { type: String, required: true, index: true },
+    ownerId: { type: String, required: true, index: true },
     createdBy: { type: mongoose.Schema.Types.ObjectId, required: true, index: true },
 
     // Standalone ownership verification state
@@ -38,8 +38,8 @@ const analyticsDomainSchema = new mongoose.Schema(
   }
 );
 
-analyticsDomainSchema.index({ workspaceId: 1, host: 1 }, { unique: true });
-analyticsDomainSchema.index({ workspaceId: 1, domain_url: 1 }, { unique: true });
+analyticsDomainSchema.index({ ownerId: 1, host: 1 }, { unique: true });
+analyticsDomainSchema.index({ ownerId: 1, domain_url: 1 }, { unique: true });
 
 const AnalyticsDomain =
   mongoose.models.analytics_Domain || mongoose.model('analytics_Domain', analyticsDomainSchema);

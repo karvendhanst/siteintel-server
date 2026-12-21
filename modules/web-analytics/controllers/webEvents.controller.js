@@ -22,7 +22,7 @@ const scope = async (req) => {
   const access = await requireWebsite(req, req.params.domainId);
   return {
     domainId: access.website.domainId,
-    workspaceId: access.workspaceId,
+    ownerId: access.ownerId,
     userId: access.userId,
   };
 };
