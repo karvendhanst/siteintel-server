@@ -1,0 +1,42 @@
+{
+  "name": "siteintel-backend",
+  "version": "1.0.0",
+  "description": "Unified SiteIntel SaaS API server and background workers (Website Analytics + Site Audit)",
+  "main": "server.js",
+  "type": "module",
+  "scripts": {
+    "dev": "node --watch --env-file-if-exists=.env server.js",
+    "start": "node server.js",
+    "dev:worker:analytics": "node --watch --env-file-if-exists=.env worker/index.js",
+    "worker:analytics": "node worker/index.js",
+    "dev:worker:audit": "node --watch --env-file-if-exists=.env site-audit/worker/worker.js",
+    "worker:audit": "node site-audit/worker/worker.js"
+  },
+  "license": "ISC",
+  "dependencies": {
+    "amqplib": "^0.10.9",
+    "axios": "^1.13.5",
+    "chrome-launcher": "^1.2.3",
+    "cookie-parser": "^1.4.7",
+    "cors": "^2.8.5",
+    "dayjs": "^1.11.20",
+    "dotenv": "^17.2.3",
+    "express": "^5.1.0",
+    "fast-xml-parser": "^5.12.1",
+    "htmlparser2": "^10.1.0",
+    "http-errors": "^2.0.1",
+    "ioredis": "^5.10.1",
+    "lighthouse": "^13.9.0",
+    "moment-timezone": "^0.6.2",
+    "mongoose": "8.24.3",
+    "robots-parser": "^3.1.2",
+    "socket.io": "^4.8.1",
+    "ua-parser-js": "^2.0.10",
+    "undici": "^7.16.0",
+    "uuid": "^14.0.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "nodemon": "^3.1.10"
+  }
+}
