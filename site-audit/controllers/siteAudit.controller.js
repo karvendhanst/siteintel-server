@@ -1,3 +1,4 @@
+import { requireDownload } from '../../modules/billing/services/access.service.js';
 import zlib from 'node:zlib';
 import createError from 'http-errors';
 import { siteAuditConfig } from '../config/siteAudit.config.js';
@@ -15,8 +16,9 @@ import {
 } from '../validations/siteAudit.validation.js';
 
 const csvCell = (value) => {
-  const text =
+  const raw =
     value == null ? '' : typeof value === 'object' ? JSON.stringify(value) : String(value);
+  const text = /^[=+\-@\t\r\n]/.test(raw) ? "'" + raw : raw;
   return /[",\n\r]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
 };
 
@@ -206,6 +208,7 @@ export async function listIssues(req, res) {
 
 export async function downloadIssuesCsv(req, res) {
   const audit = await service.getAuditOrThrow(req.params.auditId, req.user.userId);
+  await requireDownload(audit, 'csvExport');
   res.setHeader('Content-Type', 'text/csv; charset=utf-8');
   res.setHeader('Content-Disposition', `attachment; filename="audit-${audit._id}-issues.csv"`);
   res.write('severity,issue_type,title,page_url,details\n');
@@ -249,6 +252,7 @@ export async function getLighthouseReport(req, res) {
   if (format !== 'html' && format !== 'json') throw createError(404, 'Unknown report format.');
   const audit = await service.getAuditOrThrow(req.params.auditId, req.user.userId);
   const result = await queries.lighthouseResult(audit._id, req.params.runId);
+  await requireDownload(audit, 'reportDownload');
   const fileId = format === 'html' ? result?.reportHtmlFileId : result?.reportJsonFileId;
   if (!fileId) throw createError(404, 'No stored report for this run.');
   const bucket = lighthouseReportBucket();

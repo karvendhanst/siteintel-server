@@ -1,5 +1,5 @@
+import 'dotenv/config';
 import express from 'express';
-import dotenv from 'dotenv';
 import cors from 'cors';
 import cookieParser from 'cookie-parser';
 import { createServer } from 'node:http';
@@ -8,6 +8,8 @@ import mongoose from 'mongoose';
 
 import { connectDB } from './config/db.js';
 import { errorHandler } from './common/errors/errorHandler.js';
+import paymentRoutes, { webhook } from './modules/billing/routes/payment.routes.js';
+import publicPricingRoutes from './modules/billing/routes/publicPricing.routes.js';
 import authRoutes from './modules/auth/routes/auth.routes.js';
 import domainRoutes from './modules/domains/routes/domain.routes.js';
 import trackingRoutes from './modules/tracking/routes/tracking.routes.js';
@@ -19,9 +21,8 @@ import { closeSiteAuditRabbit } from './site-audit/messaging/siteAuditQueue.js';
 import { authenticateSocket } from './modules/analytics-core/socketAuth.js';
 import { registerWebLiveSocket } from './modules/web-analytics/socket/webLive.socket.js';
 import { redisClient, subscribeToAnalyticsUpdates } from './config/redis.js';
-import { getPublisherHealth, initializeAnalyticsPublisher } from './config/analyticsQueue.js';
+import { getPublisherHealth, initializeAnalyticsPublisher, killPublisher } from './config/analyticsQueue.js';
 
-dotenv.config();
 
 const app = express();
 app.set('trust proxy', process.env.TRUST_PROXY === 'true' ? 1 : false);
@@ -29,6 +30,7 @@ const httpServer = createServer(app);
 
 // ─── Middleware ───────────────────────────────────────────────────────────────
 
+app.post('/v1/billing/webhook', express.raw({ type: 'application/json', limit: '128kb', inflate: false }), webhook);
 app.use(express.json({ limit: '64kb' }));
 app.use(cookieParser());
 
@@ -56,6 +58,12 @@ app.use(
 
 connectDB();
 
+// The subscriber uses a separate connection. Warm the request client before
+// the first tracker request so readiness reflects the actual Redis connection.
+redisClient.ping().catch(error => {
+  console.error('[siteintel] Redis startup check failed:', error.message);
+});
+
 initializeAnalyticsPublisher().catch((error) => {
   console.error('[siteintel] Analytics RabbitMQ publisher init failed:', error.message);
 });
@@ -68,6 +76,8 @@ if (siteAuditConfig.rabbitmq.url) {
 
 // ─── Unified Routes ───────────────────────────────────────────────────────────
 
+app.use('/v1/public/products', publicPricingRoutes);
+app.use('/v1/billing', paymentRoutes);
 app.use('/v1/auth', authRoutes);
 app.use('/v1/analytics/domains', domainRoutes);
 app.use('/v1/analytics/web', webAnalyticsRoutes);
@@ -131,6 +141,7 @@ httpServer.listen(port, () => {
 const shutdown = async () => {
   console.log('[siteintel-backend] Shutting down gracefully...');
   httpServer.close();
+  await killPublisher();
   await closeSiteAuditRabbit().catch(() => {});
   if (redisClient.status === 'ready') await redisClient.quit().catch(() => {});
   await mongoose.connection.close().catch(() => {});

@@ -1,3 +1,5 @@
+import { recoverReportUsage } from '../services/lighthouseBilling.js';
+import { recoverAuditUsage } from '../services/auditBilling.js';
 import 'dotenv/config';
 import mongoose from 'mongoose';
 import amqp from 'amqplib';
@@ -23,7 +25,7 @@ function watchForCancel(auditId, ctrl) {
   const timer = setInterval(async () => {
     try {
       const audit = await Audit.findById(auditId, { status: 1 }).lean();
-      if (!audit || audit.status === 'cancelling' || audit.status === 'cancelled') {
+      if (!audit || audit.status === 'cancelling' || audit.status === 'cancelled' || audit.status === 'failed') {
         ctrl.abort();
         clearInterval(timer);
       }
@@ -36,6 +38,9 @@ function watchForCancel(auditId, ctrl) {
 
 async function startWorker() {
   await connectDB();
+  const recover = () => Promise.all([recoverAuditUsage(), recoverReportUsage()]).catch(err => console.error('[audit billing]', err.message));
+  await recover();
+  setInterval(recover, 60000).unref();
 
   const url = process.env.RABBITMQ_URL;
   if (!url) throw new Error('RABBITMQ_URL is not set');

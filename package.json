@@ -5,6 +5,12 @@
   "main": "server.js",
   "type": "module",
   "scripts": {
+    "billing:check": "node scripts/billing-check.js",
+    "test:billing": "node --test --test-isolation=none modules/billing/access.test.js modules/billing/analytics.test.js modules/billing/audit.test.js modules/billing/catalog.test.js modules/billing/history.test.js modules/billing/lighthouse.test.js modules/billing/payment.test.js modules/billing/release.test.js ../frontend/src/features/demo/sampleData.test.js",
+    "test:billing:browser": "node modules/billing/browser-check.mjs",
+    "catalog:validate": "node scripts/seed-products.js",
+    "catalog:seed": "node scripts/seed-products.js --apply",
+    "test:catalog": "node modules/billing/catalog.test.js",
     "dev": "node --watch --env-file-if-exists=.env server.js",
     "start": "node server.js",
     "dev:worker:analytics": "node --watch --env-file-if-exists=.env worker/index.js",

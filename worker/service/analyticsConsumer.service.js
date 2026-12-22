@@ -82,6 +82,10 @@ export const startAnalyticsConsumer = async () => {
         });
         safely(() => channel.ack(msg), 'ack message');
       } catch (err) {
+        if ([400, 402, 404].includes(err.statusCode)) {
+          safely(() => channel.ack(msg), 'ack rejected beacon');
+          return;
+        }
         console.error('[analytics-worker] Failed to process page view:', err.message);
         const retryCount = Number(msg.properties.headers?.['x-retry-count'] || 0);
         if (retryCount < MAX_RETRIES) {

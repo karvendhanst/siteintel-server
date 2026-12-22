@@ -22,6 +22,7 @@ const scope = async (req) => {
   const access = await requireWebsite(req, req.params.domainId);
   return {
     domainId: access.website.domainId,
+    since: access.policy?.since,
     ownerId: access.ownerId,
     userId: access.userId,
   };
@@ -37,10 +38,10 @@ export const getEventCatalog = asyncHandler(async (req, res) => {
 });
 
 export const getEventParams = asyncHandler(async (req, res) => {
-  const { domainId } = await scope(req);
+  const { domainId, since } = await scope(req);
   const eventName =
     typeof req.query.eventName === 'string' ? req.query.eventName.trim().toLowerCase() : '';
-  return send(res, await buildEventParams(domainId, { eventName: eventName || null }));
+  return send(res, await buildEventParams(domainId, { since, eventName: eventName || null }));
 });
 
 export const getParamValues = asyncHandler(async (req, res) => {
@@ -73,8 +74,8 @@ export const removeDefinition = asyncHandler(async (req, res) =>
 );
 
 export const postDefinitionPreview = asyncHandler(async (req, res) => {
-  const { domainId } = await scope(req);
-  return send(res, await previewDefinition(domainId, req.body || {}));
+  const { domainId, since } = await scope(req);
+  return send(res, await previewDefinition(domainId, req.body || {}, since));
 });
 
 export const getConversions = asyncHandler(async (req, res) => {

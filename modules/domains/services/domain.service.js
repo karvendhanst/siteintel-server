@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { startTrial } from '../../billing/services/access.service.js';
 import { ApiError } from '../../../common/errors/ApiError.js';
 import { redisClient } from '../../../config/redis.js';
 import { getAuthenticatedOwnerId } from '../../analytics-core/ownership.js';
@@ -53,7 +54,6 @@ export const buildTrackingScript = (domain) => {
   const analyticsBaseUrl = (
     process.env.ANALYTICS_SERVER_URL || 'http://localhost:5001'
   ).replace(/\/$/, '');
-  const consent = 'true' ? 'required' : 'granted';
 
   return {
     domainId: domain.domainId,
@@ -65,7 +65,7 @@ export const buildTrackingScript = (domain) => {
   data-tracker-server="${analyticsBaseUrl}"
   data-tracker-domain-id="${domain.domainId}"
   data-tracker-key="${domain.trackingKey || ''}"
-  data-tracker-consent="${consent}"
+  data-tracker-consent="required"
   defer></script>`,
   };
 };
@@ -150,16 +150,27 @@ export class DomainService {
     const updated = await DomainRepository.updateByDomainId(domainId, ownerId, {
       verificationMethod: method,
       verificationStatus: result.verified ? 'verified' : 'failed',
-      verifiedAt: result.verified ? now : domain.verifiedAt,
+      ...(result.verified && { verifiedAt: domain.verifiedAt || now }),
       lastCheckedAt: now,
       verificationError: result.verified ? null : result.error || 'Verification failed',
     });
 
+    if (!updated) throw ApiError.notFound('Domain not found');
     await invalidateDomainCache(domainId);
+    let trialSetupFailed = false;
+    if (result.verified && updated.isActive) {
+      try {
+        await startTrial(updated);
+      } catch (error) {
+        trialSetupFailed = true;
+        console.error('[billing] Trial setup failed', domainId, error.name, error.code);
+      }
+    }
 
     return {
       domain: serializeDomain(updated, { includeVerification: true }),
       verified: result.verified,
+      ...(trialSetupFailed && { trialSetupFailed }),
       method,
       detail: result.detail || null,
       error: result.error || null,

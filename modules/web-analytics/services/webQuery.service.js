@@ -1,3 +1,4 @@
+import { analyticsPolicy, restrictRanges } from '../../billing/services/analyticsBilling.js';
 import { ApiError } from '../../../common/errors/ApiError.js';
 import { resolveDateRange, resolvePreviousDateRange } from '../../../utils/analytics/dateRange.js';
 import { buildOwnHosts } from '../../analytics-core/channels.js';
@@ -124,7 +125,7 @@ export const buildWebQuery = async (req) => {
   const compareMode = COMPARE_MODES.includes(params.compareMode)
     ? params.compareMode
     : 'previous_period';
-  const previousRange = compareEnabled
+  let previousRange = compareEnabled
     ? resolvePreviousDateRange(
         {
           compareMode,
@@ -136,6 +137,8 @@ export const buildWebQuery = async (req) => {
       )
     : null;
 
+  const policy = website ? await analyticsPolicy(website.domainId, ownerObjectId) : null;
+  previousRange = restrictRanges(currentRange, previousRange, policy);
   const { interval, allowed: allowedIntervals } = resolveInterval(params.interval, currentRange);
   const limit = Math.min(Math.max(toInt(params.limit, DEFAULT_LIMIT), 1), MAX_LIMIT);
 
@@ -149,7 +152,8 @@ export const buildWebQuery = async (req) => {
     ownHosts: buildOwnHosts(website ? [website] : []),
     currentRange,
     previousRange,
-    compare: { enabled: compareEnabled, mode: compareMode },
+    policy,
+    compare: { enabled: Boolean(previousRange), mode: compareMode },
     interval,
     allowedIntervals,
     filters: parseFilters(params.filters),
@@ -183,6 +187,7 @@ export const queryCacheParts = (query, extra = {}) => ({
 export const describeQuery = (query) => ({
   domainId: query.domainId,
   timezone: query.timezone,
+  retentionDays: query.policy?.days,
   preset: query.currentRange.preset,
   current: rangeOf(query.currentRange),
   previous: rangeOf(query.previousRange),

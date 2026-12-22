@@ -6,6 +6,7 @@ const analyticsEventSchema = new mongoose.Schema(
     eventName: { type: String, trim: true, lowercase: true },
     eventKey: { type: String },
     pageViewId: { type: String },
+    expiresAt: Date,
     domainId: { type: String, required: true },
     visitorId: { type: String, default: null },
     sessionId: { type: String, default: null },

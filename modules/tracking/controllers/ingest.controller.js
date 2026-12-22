@@ -1,3 +1,5 @@
+import crypto from 'node:crypto';
+import { analyticsPolicy, analyticsEnforced } from '../../billing/services/analyticsBilling.js';
 import { asyncHandler } from '../../../common/errors/asyncHandler.js';
 import { publishToAnalyticsQueue } from '../../../config/analyticsQueue.js';
 import { publishAnalyticsUpdate } from '../../../config/redis.js';
@@ -20,11 +22,13 @@ export const ingestBeacon = asyncHandler(async (req, res) => {
   const { domainId } = req.params;
   const { trackingKey: _trackingKey, ...safeBody } = req.body;
 
+  if (analyticsEnforced()) await analyticsPolicy(domainId, req.analyticsDomain.ownerId);
   await publishToAnalyticsQueue(ANALYTICS_QUEUE, {
+    ...safeBody,
     domainId,
+    pageViewId: safeBody.pageViewId || (safeBody.entryTime ? undefined : crypto.randomUUID()),
     ipAddress: getClientIp(req),
     userAgent: req.headers['user-agent'] || '',
-    ...safeBody,
   });
 
   return res.status(202).json({ success: true, queued: true });
@@ -40,6 +44,7 @@ export const trackPresence = asyncHandler(async (req, res) => {
     return res.status(400).json({ success: false, message: 'visitorId and tabId are required' });
   }
 
+  if (state !== 'leave') await analyticsPolicy(domainId, req.analyticsDomain.ownerId);
   const changed =
     state === 'leave'
       ? await markGone(domainId, visitorId, tabId)

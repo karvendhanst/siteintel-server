@@ -2,6 +2,7 @@ import mongoose from 'mongoose';
 
 const analyticsDailyStatsSchema = new mongoose.Schema(
   {
+    expiresAt: Date,
     domainId: { type: String, required: true },
     date: { type: String, required: true },
 

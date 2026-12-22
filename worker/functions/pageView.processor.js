@@ -1,3 +1,4 @@
+import { recordAnalytics } from '../../modules/billing/services/analyticsBilling.js';
 import crypto from 'node:crypto';
 import AnalyticsVisitor from '../../models/analytics/AnalyticsVisitor.model.js';
 import AnalyticsSession from '../../models/analytics/AnalyticsSession.model.js';
@@ -56,6 +57,11 @@ export const processPageView = async (data) => {
     }
   }
   geo ||= await resolveGeoLocation(null);
+  return recordAnalytics(data.domainId, 'analyticsPageviews', data.entryTime ?? now,
+    expiresAt => persistPageView(data, geo, now, expiresAt));
+};
+
+async function persistPageView(data, geo, now, expiresAt) {
   const attribution = resolveAttribution({
     utm: data.utm,
     pageUrl: data.attributionLandingUrl || data.pageUrl,
@@ -67,6 +73,9 @@ export const processPageView = async (data) => {
 
   const entryTime = data.entryTime ? new Date(data.entryTime) : now;
   const exitTime = data.exitTime ? new Date(data.exitTime) : now;
+  if (expiresAt && (!Number.isFinite(+exitTime) || exitTime < entryTime || +exitTime > +now + 300000)) {
+    throw Object.assign(new Error('Invalid page times.'), { statusCode: 400 });
+  }
   const pageUrl = normalizePathname(data.pageUrl);
   const pageViewId =
     data.pageViewId ||
@@ -85,13 +94,20 @@ export const processPageView = async (data) => {
   const parsedOS = parseOSDetailsFromUA(data.userAgent || '');
   const resolvedOsVersion = data.osVersion || parsedOS.osVersion || null;
 
+  if (expiresAt) {
+    const known = await AnalyticsPageView.findOne({ domainId: data.domainId, pageViewId })
+      .select('visitorId sessionId pageUrl').lean();
+    if (known && (known.visitorId !== data.visitorId || known.sessionId !== data.sessionId || known.pageUrl !== pageUrl)) {
+      throw Object.assign(new Error('Conflicting pageview.'), { statusCode: 400 });
+    }
+  }
   const visitorResult = await AnalyticsVisitor.findOneAndUpdate(
     { domainId: data.domainId, visitorId: data.visitorId },
     {
       $setOnInsert: { firstSeenAt: exitTime },
-      $set: { lastSeenAt: exitTime },
+      $max: { lastSeenAt: exitTime, ...(expiresAt && { expiresAt }) },
     },
-    { upsert: true, new: true, rawResult: true }
+    { upsert: true, new: true, includeResultMetadata: true }
   );
   const isNewVisitor = Boolean(visitorResult.lastErrorObject?.upserted);
 
@@ -101,6 +117,7 @@ export const processPageView = async (data) => {
       $setOnInsert: {
         visitorId: data.visitorId,
         startTime: entryTime,
+        expiresAt,
         ipAddress: data.ipAddress || null,
         userAgent: data.userAgent || '',
         device: data.device || 'Desktop',
@@ -138,7 +155,7 @@ export const processPageView = async (data) => {
         maxScroll,
       },
     },
-    { upsert: true, new: true, rawResult: true }
+    { upsert: true, new: true, includeResultMetadata: true }
   );
   const isNewSession = Boolean(sessionResult.lastErrorObject?.upserted);
 
@@ -178,6 +195,7 @@ export const processPageView = async (data) => {
       {
         $setOnInsert: {
           pageViewId,
+          expiresAt,
           sessionId: data.sessionId,
           pageUrl,
           entryTime,
@@ -201,7 +219,7 @@ export const processPageView = async (data) => {
       { upsert: true }
     );
   } catch (err) {
-    if (err.code !== 11000) throw err;
+    if (expiresAt || err.code !== 11000) throw err;
   }
   const isNewPageView = Boolean(pageViewResult?.upsertedCount);
   const previousTimeOnPageSeconds = Number(previousPageView?.timeOnPage || 0);
@@ -243,6 +261,7 @@ export const processPageView = async (data) => {
     clickCountDelta > 0
   ) {
     const dailyUpdate = {
+      ...(expiresAt && { $max: { expiresAt } }),
       $inc: {
         pageViews: isNewPageView ? 1 : 0,
         sessions: isNewSession ? 1 : 0,
@@ -269,6 +288,7 @@ export const processPageView = async (data) => {
   // ─── Synthesize Legacy Events for Dashboard ────────────────────────────────
   const eventsToInsert = [];
   const baseEvent = {
+    expiresAt,
     pageViewId,
     domainId: data.domainId,
     visitorId: data.visitorId,
@@ -358,6 +378,7 @@ export const processPageView = async (data) => {
       );
       insertedEvents = upsertedEventsOf(eventsToInsert, result);
     } catch (err) {
+      if (expiresAt) throw err;
       insertedEvents = upsertedEventsOf(eventsToInsert, err.result);
       if (err.code !== 11000) {
         console.error(`[analytics-worker] Failed to upsert synthesized events: ${err.message}`);
@@ -374,7 +395,7 @@ export const processPageView = async (data) => {
     );
   }
 
-  return { isNewVisitor, isNewSession, isNewPageView };
+  return { inserted: isNewPageView, isNewVisitor, isNewSession, isNewPageView };
 };
 
 export const closeInactiveSessions = async () => {
@@ -384,7 +405,7 @@ export const closeInactiveSessions = async () => {
     lastActivity: { $lt: cutoff, $ne: null },
   };
   const inactiveSessions = await AnalyticsSession.find(inactiveQuery)
-    .select('_id domainId sessionId startTime lastActivity pageCount interacted')
+    .select('_id domainId sessionId startTime lastActivity pageCount interacted expiresAt')
     .lean();
 
   if (inactiveSessions.length === 0) return;
@@ -418,16 +439,17 @@ export const closeInactiveSessions = async () => {
     bounceCounts.set(key, {
       domainId: session.domainId,
       date,
+      expiresAt: session.expiresAt,
       count: (bounceCounts.get(key)?.count || 0) + 1,
     });
   }
 
   if (bounceCounts.size > 0) {
     await AnalyticsDailyStats.bulkWrite(
-      Array.from(bounceCounts.values()).map(({ domainId, date, count }) => ({
+      Array.from(bounceCounts.values()).map(({ domainId, date, count, expiresAt }) => ({
         updateOne: {
           filter: { domainId, date },
-          update: { $inc: { bounces: count } },
+          update: { $inc: { bounces: count }, ...(expiresAt && { $max: { expiresAt } }) },
           upsert: true,
         },
       }))

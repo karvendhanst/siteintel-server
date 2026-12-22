@@ -260,6 +260,7 @@ export const buildDerivedEvent = (source, definition, eventId) => {
     eventName: definition.name,
     eventType: DERIVED_EVENT_TYPE,
     domainId: source.domainId,
+    ...(source.expiresAt && { expiresAt: source.expiresAt }),
     visitorId: source.visitorId ?? null,
     sessionId: source.sessionId ?? null,
     pageViewId: source.pageViewId ?? undefined,

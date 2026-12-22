@@ -1,56 +1,70 @@
-import amqp from 'amqplib';
 import { connectAmqpCluster } from './amqpCluster.js';
 
 let connection = null;
-let channel = null;
+let connecting;
+let recovery;
+let stopped = false;
+const opening = new Map();
 const Channels = new Map();
 
 const rabbitmqUrl = process.env.RABBITMQ_URL;
 
-const MAX_RETRIES = 10;
 const RETRY_DELAY = 5000;
 const DEFAULT_QUEUE = 'analytics_page_view_queue';
 const ANALYTICS_DLX = 'analytics.dead-letter';
 
-const createConnection = async () => {
-  let retries = 0;
-  while (true) {
-    try {
-      if (!connection) {
-        connection = await connectAmqpCluster(rabbitmqUrl);
+function scheduleRecovery() {
+  if (stopped || recovery || !rabbitmqUrl) return;
+  recovery = setTimeout(() => {
+    recovery = null;
+    initializeAnalyticsPublisher().catch(err =>
+      console.error('[analytics-server] Publisher recovery failed:', err.message)
+    );
+  }, RETRY_DELAY);
+  recovery.unref();
+}
 
-        connection.on('close', () => {
-          console.error('[analytics-server] RabbitMQ publisher connection closed. Reconnecting...');
-          connection = null;
-          channel = null;
-          Channels.clear();
-        });
-        connection.on('error', (err) => {
-          console.error('[analytics-server] RabbitMQ publisher error:', err.message);
-        });
-
-        console.log('[analytics-server] RabbitMQ publisher connected');
-      }
-      return connection;
-    } catch (err) {
-      retries++;
-      console.error(
-        `[analytics-server] RabbitMQ connect failed (${retries}/${MAX_RETRIES}):`,
-        err.message
-      );
-      if (retries >= MAX_RETRIES) throw new Error('Could not connect to RabbitMQ');
-      await new Promise((r) => setTimeout(r, RETRY_DELAY));
+async function createConnection() {
+  if (connection) return connection;
+  if (connecting) return connecting;
+  connecting = connectAmqpCluster(rabbitmqUrl, { timeout: 5000 }).then(async conn => {
+    if (stopped) {
+      await conn.close();
+      throw new Error('Publisher stopped');
     }
-  }
-};
+    connection = conn;
+    conn.on('error', err => console.error('[analytics-server] Publisher error:', err.message));
+    conn.on('close', () => {
+      if (connection !== conn) return;
+      connection = null;
+      Channels.clear();
+      scheduleRecovery();
+    });
+    return conn;
+  }).finally(() => { connecting = null; });
+  return connecting;
+}
 
 const getChannel = async (queueName) => {
+  if (stopped) throw new Error('Publisher stopped');
   if (Channels.has(queueName)) return Channels.get(queueName);
+  if (!opening.has(queueName)) {
+    opening.set(queueName, openChannel(queueName).catch(err => {
+      scheduleRecovery();
+      throw err;
+    }).finally(() => opening.delete(queueName)));
+  }
+  return opening.get(queueName);
+};
 
+const openChannel = async (queueName) => {
   const conn = await createConnection();
   const ch = await conn.createConfirmChannel();
   ch.on('close', () => {
-    if (Channels.get(queueName) === ch) Channels.delete(queueName);
+    if (Channels.get(queueName) === ch) {
+      Channels.delete(queueName);
+      if (queueName === DEFAULT_QUEUE) scheduleRecovery();
+    }
   });
   ch.on('error', (err) => {
     console.error(
@@ -105,16 +119,17 @@ export const publishBatchToAnalyticsQueue = async (queueName, items) => {
 };
 
 export const getPublisherHealth = () => ({
-  connected: Boolean(connection),
+  connected: Boolean(connection) && Channels.has(DEFAULT_QUEUE),
   channels: Channels.size,
 });
 
 export const killPublisher = async () => {
+  stopped = true;
+  clearTimeout(recovery);
   try {
     for (const ch of Channels.values()) await ch.close();
     if (connection) await connection.close();
   } catch (_) {}
   connection = null;
-  channel = null;
   Channels.clear();
 };

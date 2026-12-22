@@ -20,6 +20,11 @@ const auditSchema = new Schema(
   {
     ownerId: { type: Schema.Types.ObjectId, required: true, index: true },
     projectId: { type: String, default: null },
+    billingPending: Boolean,
+    meterLighthouse: Boolean,
+    standaloneReport: Boolean,
+    reportClaimed: Boolean,
+    lighthouseSkipped: Number,
     requestId: { type: String, default: undefined },
     startUrl: { type: String, required: true },
     status: { type: String, enum: AUDIT_STATUSES, default: 'queued' },
@@ -59,6 +64,7 @@ const auditSchema = new Schema(
   },
   { timestamps: true }
 );
+auditSchema.index({ billingPending: 1, status: 1, updatedAt: 1 }, { partialFilterExpression: { billingPending: true } });
 auditSchema.index({ createdAt: -1 });
 auditSchema.index({ status: 1, createdAt: -1 });
 auditSchema.index({ ownerId: 1, createdAt: -1 });

@@ -2,6 +2,7 @@ import mongoose from 'mongoose';
 
 const analyticsVisitorSchema = new mongoose.Schema(
   {
+    expiresAt: Date,
     domainId: { type: String, required: true },
     visitorId: { type: String, required: true },
     firstSeenAt: { type: Date, required: true },

@@ -616,6 +616,7 @@ export async function saveLighthouseResult({
   htmlReport,
   errorMessage,
   durationMs,
+  commit,
 }) {
   const _id = deterministicId(auditId, pageId, strategy);
   await deleteReportFiles({ 'metadata.resultId': _id });
@@ -639,7 +640,9 @@ export async function saveLighthouseResult({
     durationMs: durationMs ?? null,
     fetchedAt: new Date(),
   };
-  await AuditLighthouse.replaceOne({ _id }, doc, { upsert: true });
+  const persist = session => AuditLighthouse.replaceOne({ _id }, doc, { upsert: true, session });
+  if (commit) await commit(persist);
+  else await persist();
   return doc;
 }
 

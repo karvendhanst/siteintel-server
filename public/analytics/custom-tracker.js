@@ -44,6 +44,7 @@
     localStorage.getItem('analytics_consent_' + domainId) !== 'granted'
   ) {
     disableTrackApi();
+    console.info('[SiteIntel] Waiting for analytics consent. Call window.NDEAnalytics.grantConsent() after acceptance.');
     window.NDEAnalytics.grantConsent = function () {
       localStorage.setItem('analytics_consent_' + domainId, 'granted');
       window.location.reload();
@@ -247,20 +248,26 @@
     sendEventPayload(payload);
   }
 
+  // Cross-origin collectors accept wildcard CORS without cookies.
+  function postAnalytics(url, body) {
+    if (localStorage.getItem(optOutStorageKey) === '1') return;
+    fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'omit',
+      keepalive: true,
+      body: body,
+    }).then(function (response) {
+      if (!response.ok) console.warn('[SiteIntel] Collection rejected', response.status);
+    }).catch(function () {
+      console.warn('[SiteIntel] Collection failed. Check the analytics server and network permissions.');
+    });
+  }
+
   function sendEventPayload(payload) {
     var url = serverUrl + '/v1/analytics/event/events/' + domainId;
     var body = JSON.stringify(payload);
-    var sent = navigator.sendBeacon
-      ? navigator.sendBeacon(url, new Blob([body], { type: 'application/json' }))
-      : false;
-    if (!sent) {
-      fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: body,
-        keepalive: true,
-      }).catch(function () {});
-    }
+    postAnalytics(url, body);
   }
 
   var EVENT_NAME_PATTERN = /^[a-z][a-z0-9_]{0,39}$/;
@@ -464,18 +471,7 @@
     var url = serverUrl + '/v1/analytics/ingest/' + domainId;
     var body = JSON.stringify(payload);
 
-    var sent = navigator.sendBeacon
-      ? navigator.sendBeacon(url, new Blob([body], { type: 'application/json' }))
-      : false;
-
-    if (!sent) {
-      fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: body,
-        keepalive: true,
-      }).catch(function () {});
-    }
+    postAnalytics(url, body);
 
     if (isSpaNavigation) {
       var startedNew = touchSession(now);
@@ -497,17 +493,7 @@
       state: presenceState,
       trackingKey: trackingKey,
     });
-    var sent = navigator.sendBeacon
-      ? navigator.sendBeacon(url, new Blob([body], { type: 'application/json' }))
-      : false;
-    if (!sent) {
-      fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: body,
-        keepalive: true,
-      }).catch(function () {});
-    }
+    postAnalytics(url, body);
   }
 
   function presenceOn() {

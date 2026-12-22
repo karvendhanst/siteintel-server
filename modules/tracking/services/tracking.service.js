@@ -1,3 +1,4 @@
+import { recordAnalytics } from '../../billing/services/analyticsBilling.js';
 import crypto from 'node:crypto';
 import { ApiError } from '../../../common/errors/ApiError.js';
 import { publishAnalyticsUpdate } from '../../../config/redis.js';
@@ -46,7 +47,7 @@ export class TrackingService {
       ? body.visitedPages.filter(Boolean)
       : [effectivePageLocation].filter(Boolean);
 
-    const { event, inserted } = await TrackingRepository.upsertEvent({
+    const source = {
       eventId: body.eventId || crypto.randomUUID(),
       domainId: domain.domainId,
       visitorId: body.visitorId || null,
@@ -86,9 +87,12 @@ export class TrackingService {
       },
       channel: normalizedChannel,
       params: sanitizeEventParams(body.params),
+    };
+    const { event } = await recordAnalytics(domain.domainId, 'analyticsEvents', source.timestamp, async expiresAt => {
+      const result = await TrackingRepository.upsertEvent({ ...source, expiresAt });
+      if (result.inserted) await writeDerivedEvents(result.event);
+      return result;
     });
-
-    if (inserted) await writeDerivedEvents(event);
 
     await publishAnalyticsUpdate({ domainId: domain.domainId, changed: ['event'] });
     return event.eventId;

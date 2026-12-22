@@ -1,3 +1,5 @@
+import { executeReport } from '../../services/lighthouseBilling.js';
+import { settleAudit } from '../../services/auditBilling.js';
 import mongoose from 'mongoose';
 import { Audit, AuditLighthouse } from '../../models/siteAudit.models.js';
 import { auditSummary } from '../queries.js';
@@ -34,8 +36,16 @@ function checkCancelled(signal, auditId) {
   }
 }
 
+async function settleTerminal(audit) {
+  try {
+    await settleAudit(audit);
+  } catch (error) {
+    console.error('[audit billing] Settlement deferred', audit._id, error.message);
+  }
+}
+
 async function markFailed(audit, message) {
-  await Audit.updateOne(
+  const failed = await Audit.updateOne(
     { _id: audit._id, status: { $in: ['queued', 'running'] } },
     {
       $set: {
@@ -47,6 +57,8 @@ async function markFailed(audit, message) {
       },
     }
   );
+  if (!failed.matchedCount) return;
+  await settleTerminal({ ...audit, status: 'failed' });
   await repo.cleanupScratch(audit._id);
   await publishEvent(
     'audit.failed',
@@ -72,6 +84,7 @@ export async function markCancelled(auditId) {
     if (current?.status === 'cancelled') await repo.cleanupScratch(auditId);
     return;
   }
+  await settleTerminal(audit);
   await repo.cleanupScratch(audit._id);
   await publishEvent(
     'audit.cancelled',
@@ -376,6 +389,7 @@ export async function runLighthousePhase(auditId, setup, signal, config) {
 
   const BATCH = config.lighthouse.parallelism ?? 4;
   let batchNo = 0;
+  let exhausted = false, recount = false;
   let completed = 0,
     failed = 0;
 
@@ -392,50 +406,35 @@ export async function runLighthousePhase(auditId, setup, signal, config) {
     for (let i = 0; i < runs.length; i += CONCURRENCY) {
       if (signal.aborted) break;
       const slice = runs.slice(i, i + CONCURRENCY);
-      await Promise.allSettled(
-        slice.map(async ({ page, strategy }) => {
-          if (signal.aborted) return;
-          const runStart = Date.now();
-          try {
-            const { summary, jsonReport, htmlReport } = await runLighthouse({
-              url: page.url,
-              strategy,
-              categories: lhConfig.categories,
-              saveReport: config.lighthouse.saveReports,
-              signal,
-            });
-            const durationMs = Date.now() - runStart;
-            await repo.saveLighthouseResult({
-              auditId,
-              pageId: page._id,
-              url: page.url,
-              strategy,
-              summary,
-              jsonReport,
-              htmlReport,
-              durationMs,
-            });
-            completed++;
-          } catch (err) {
-            console.error(`[runAudit] Lighthouse failed for ${page.url} (${strategy}):`, err);
-            const durationMs = Date.now() - runStart;
-            await repo.saveLighthouseResult({
-              auditId,
-              pageId: page._id,
-              url: page.url,
-              strategy,
-              errorMessage: err?.message || String(err) || 'Lighthouse run failed',
-              durationMs,
-            });
-            failed++;
-          }
+      const outcomes = await Promise.allSettled(slice.map(({ page, strategy }) =>
+        executeReport({
+          audit, page, strategy, signal, save: repo.saveLighthouseResult,
+          run: () => runLighthouse({
+            url: page.url, strategy, categories: lhConfig.categories,
+            saveReport: config.lighthouse.saveReports, signal,
+          }),
         })
-      );
+      ));
+      for (const outcome of outcomes) {
+        if (outcome.status === 'rejected') {
+          console.error('[lighthouse] Report unavailable', outcome.reason?.message);
+          exhausted = true;
+        } else if (outcome.value === 'unavailable') exhausted = true;
+        else if (outcome.value === 'completed') completed++;
+        else if (outcome.value === 'failed') failed++;
+        else if (outcome.value === 'duplicate') recount = true;
+      }
+      if (exhausted) break;
     }
 
+    if (recount || exhausted) {
+      ({ completed, failed } = await repo.lighthouseCounts(auditId));
+    }
+    const skipped = exhausted ? Math.max(0, total - completed - failed) : 0;
     await Audit.updateOne(
       { _id: auditId },
-      { $set: { lighthouseCompleted: completed, lighthouseFailed: failed } }
+      { $set: { lighthouseCompleted: completed, lighthouseFailed: failed,
+        lighthouseSkipped: skipped, lighthouseTotal: total - skipped } }
     );
     await publishEvent(
       'audit.lighthouse.progress',
@@ -444,11 +443,11 @@ export async function runLighthousePhase(auditId, setup, signal, config) {
         projectId: audit.projectId,
         status: 'running',
         currentPhase: 'lighthouse',
-        lighthouse: { total, completed, failed },
+        lighthouse: { total: total - skipped, completed, failed, skipped },
       },
-      `${auditId}:lh:${batchNo}`
+      auditId + ':lh:' + batchNo
     );
-
+    if (exhausted) break;
     batchNo++;
   }
 }
@@ -539,6 +538,7 @@ export async function finalizeAudit(auditId, crawl) {
     return;
   }
 
+  await settleTerminal({ ...audit, status: 'completed' });
   await publishEvent(
     'audit.completed',
     {
@@ -555,6 +555,7 @@ export async function finalizeAudit(auditId, crawl) {
       stoppedBy: crawl.stoppedBy ?? null,
       lighthouse: {
         total: audit.lighthouseTotal ?? 0,
+        skipped: audit.lighthouseSkipped ?? 0,
         completed: lhCounts.completed,
         failed: lhCounts.failed,
       },

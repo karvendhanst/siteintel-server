@@ -2,6 +2,7 @@ import mongoose from 'mongoose';
 
 const analyticsPageViewSchema = new mongoose.Schema(
   {
+    expiresAt: Date,
     domainId: { type: String, required: true },
     pageViewId: { type: String },
     sessionId: { type: String, required: true },

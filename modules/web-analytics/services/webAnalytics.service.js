@@ -317,14 +317,14 @@ export const buildVisitors = async (query) => {
 
 // Live payload: also pushed over the socket, so it ignores date range and filters.
 // activeVisitors = visitors with the website open right now (live presence).
-export const buildRealtime = async ({ domainIds, ownHosts }) => {
+export const buildRealtime = async ({ domainIds, ownHosts, policy }) => {
   if (!domainIds.length) return { activeVisitors: 0, visitors: [] };
-  const range = { start: new Date(Date.now() - 30 * 60 * 1000), end: new Date() };
+  const range = { start: new Date(Math.max(+policy?.since || 0, Date.now() - 30 * 60 * 1000)), end: new Date() };
   const [activeVisitors, recent] = await Promise.all([
     countPresent(domainIds[0]),
     loadVisitorPage(
       { domainIds, ownHosts },
-      { domainId: { $in: domainIds }, lastActivity: { $gte: range.start } },
+      { domainId: { $in: domainIds }, lastActivity: { $gte: range.start }, ...(policy && { startTime: { $gte: policy.since } }) },
       range,
       { skip: 0, limit: LIVE_VISITOR_LIMIT }
     ),

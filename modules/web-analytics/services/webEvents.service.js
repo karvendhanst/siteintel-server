@@ -1,3 +1,4 @@
+import { analyticsPolicy } from '../../billing/services/analyticsBilling.js';
 import mongoose from 'mongoose';
 import { ApiError } from '../../../common/errors/ApiError.js';
 import { redisClient } from '../../../config/redis.js';
@@ -44,7 +45,7 @@ const CONVERSION_EVENT_NAME = /^[a-z0-9_\-.]{1,120}$/;
 
 export const eventNameExpr = { $ifNull: ['$eventName', '$eventType'] };
 
-const discoverySince = () => new Date(Date.now() - DISCOVERY_DAYS * DAY_MS);
+const discoverySince = since => new Date(Math.max(+since || 0, Date.now() - DISCOVERY_DAYS * DAY_MS));
 
 // ---------------------------------------------------------------------------
 // Access
@@ -56,6 +57,7 @@ export const requireWebsite = async (req, domainId) => {
   if (!website) throw ApiError.forbidden('Website access denied');
   return {
     website,
+    policy: await analyticsPolicy(website.domainId, ownerId),
     ownerId: String(ownerId),
     userId: req.user?.userId ? String(req.user.userId) : null,
   };
@@ -174,10 +176,10 @@ const TYPE_BY_BSON = {
   bool: 'boolean',
 };
 
-export const buildEventParams = async (domainId, { eventName } = {}) => {
+export const buildEventParams = async (domainId, { eventName, since } = {}) => {
   const match = {
     domainId,
-    timestamp: { $gte: discoverySince() },
+    timestamp: { $gte: discoverySince(since) },
     params: { $type: 'object' },
     ...(eventName ? { eventName } : {}),
   };
@@ -368,14 +370,14 @@ export const deleteDefinition = async ({ domainId }, id) => {
   return { id: String(existing._id), deleted: true };
 };
 
-export const previewDefinition = async (domainId, input) => {
+export const previewDefinition = async (domainId, input, since) => {
   const { value, errors } = normalizeDefinition({ ...input, name: 'preview' });
   if (errors) throw validationError(errors);
   const { conditions } = value;
 
   const match = {
     domainId,
-    timestamp: { $gte: discoverySince() },
+    timestamp: { $gte: discoverySince(since) },
     ...conditionsToMongo(conditions),
   };
   const [count, samples] = await Promise.all([

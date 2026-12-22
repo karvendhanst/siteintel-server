@@ -1,3 +1,4 @@
+import { analyticsPolicy } from '../../billing/services/analyticsBilling.js';
 import {
   hasAnalyticsPermission,
   loadAnalyticsPermissions,
@@ -27,10 +28,10 @@ export const registerWebLiveSocket = (namespace) => {
   const pendingPresence = new Map();
   const lastPresence = new Map();
 
-  const livePayload = async (website) => ({
+  const livePayload = async (website, policy) => ({
     domainId: website.domainId,
     ...(await buildRealtime({
-      domainIds: [website.domainId],
+      policy, domainIds: [website.domainId],
       ownHosts: buildOwnHosts([website]),
     })),
   });
@@ -53,11 +54,12 @@ export const registerWebLiveSocket = (namespace) => {
         const websites = await getOwnerWebsites(getAuthenticatedOwnerId(socket));
         const [website] = scopeWebsites(websites, domainId);
 
+        const policy = await analyticsPolicy(domainId);
         leaveWebRooms(socket);
         socket.join(roomOf(domainId));
         websitesByDomain.set(domainId, website);
 
-        socket.emit('web:live', await livePayload(website));
+        socket.emit('web:live', await livePayload(website, policy));
         ack?.({ success: true });
       } catch (error) {
         socket.emit('web:error', { message: error.message });
@@ -70,13 +72,26 @@ export const registerWebLiveSocket = (namespace) => {
 
   const hasListeners = (domainId) => (namespace.adapter.rooms.get(roomOf(domainId))?.size || 0) > 0;
 
+  const canPush = async domainId => {
+    try {
+      return { policy: await analyticsPolicy(domainId) };
+    } catch (error) {
+      if (![402, 404].includes(error.statusCode)) throw error;
+      namespace.in(roomOf(domainId)).socketsLeave(roomOf(domainId));
+      websitesByDomain.delete(domainId);
+      return false;
+    }
+  };
+
   const pushLive = async (domainId) => {
     const website = websitesByDomain.get(domainId);
     if (!website || !hasListeners(domainId)) {
       websitesByDomain.delete(domainId);
       return;
     }
-    namespace.to(roomOf(domainId)).emit('web:live', await livePayload(website));
+    const access = await canPush(domainId);
+    if (!access) return;
+    namespace.to(roomOf(domainId)).emit('web:live', await livePayload(website, access.policy));
   };
 
   const emitChanged = (domainId) => {
@@ -103,6 +118,7 @@ export const registerWebLiveSocket = (namespace) => {
       lastPresence.delete(domainId);
       return;
     }
+    if (!await canPush(domainId)) return;
     const activeVisitors = await countPresent(domainId);
     if (lastPresence.get(domainId) === activeVisitors) return;
     lastPresence.set(domainId, activeVisitors);

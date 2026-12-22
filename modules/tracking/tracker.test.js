@@ -1,0 +1,57 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
+
+const source = readFileSync(new URL('../../public/analytics/custom-tracker.js', import.meta.url), 'utf8');
+
+test('consent gates collection and hiding the page sends a credential-free visit', () => {
+  const values = new Map();
+  const storage = {
+    getItem: key => values.get(key) ?? null,
+    setItem: (key, value) => values.set(key, value),
+    removeItem: key => values.delete(key),
+  };
+  const requests = [];
+  const attrs = {
+    'data-tracker-server': 'https://collector.example',
+    'data-tracker-domain-id': 'example',
+    'data-tracker-key': 'test-key',
+    'data-tracker-consent': 'required',
+  };
+  function load() {
+    const callbacks = {};
+    const page = {
+      location: Object.assign(new URL('https://site.example/'), { reload() {} }),
+      document: {
+        currentScript: { getAttribute: key => attrs[key] },
+        visibilityState: 'visible', title: 'Test', referrer: '', addEventListener() {},
+      },
+      addEventListener(name, fn) { callbacks[name] = fn; },
+      navigator: { userAgent: 'Chrome/130' }, history: {}, screen: {},
+      localStorage: storage, sessionStorage: storage, crypto, URL, URLSearchParams,
+      setInterval: () => 1, clearInterval() {},
+      async fetch(url, options) {
+        requests.push({ url, options });
+        return { ok: true };
+      },
+    };
+    page.window = page;
+    runInNewContext(source, page);
+    return { page, callbacks };
+  }
+  load().page.NDEAnalytics.grantConsent();
+  assert.equal(requests.length, 0);
+  const { page, callbacks } = load();
+  page.document.visibilityState = 'hidden';
+  callbacks.visibilitychange();
+  callbacks.beforeunload();
+  const visits = requests.filter(r => r.url === 'https://collector.example/v1/analytics/ingest/example');
+  assert.equal(visits.length, 1);
+  assert.equal(JSON.parse(visits[0].options.body).pageUrl, 'https://site.example/');
+  assert.ok(requests.every(r => r.options.credentials === 'omit' && r.options.keepalive));
+  page.NDEAnalytics.optOut();
+  requests.length = 0;
+  load();
+  assert.equal(requests.length, 0);
+});

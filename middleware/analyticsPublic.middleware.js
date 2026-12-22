@@ -33,7 +33,7 @@ const loadDomainForIngest = async (domainId) => {
   }
 
   const domain = await AnalyticsDomain.findOne({ domainId })
-    .select('+trackingKey domainId domainName domain_url host verificationStatus isActive allowedOrigins')
+    .select('+trackingKey ownerId domainId domainName domain_url host verificationStatus isActive allowedOrigins')
     .lean();
 
   if (domain) {

@@ -2,6 +2,7 @@ import mongoose from 'mongoose';
 
 const analyticsSessionSchema = new mongoose.Schema(
   {
+    expiresAt: Date,
     domainId: { type: String, required: true },
     sessionId: { type: String, required: true },
     visitorId: { type: String, default: null },

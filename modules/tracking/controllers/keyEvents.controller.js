@@ -1,3 +1,4 @@
+import { analyticsPolicy } from '../../billing/services/analyticsBilling.js';
 import { asyncHandler } from '../../../common/errors/asyncHandler.js';
 import AnalyticsEvent from '../../../models/analytics/AnalyticsEvent.model.js';
 import AnalyticsKeyEvent from '../../../models/analytics/AnalyticsKeyEvent.model.js';
@@ -27,15 +28,25 @@ export const listKeyEvents = asyncHandler(async (req, res) => {
   const domainId = req.query.domainId ? String(req.query.domainId) : null;
   const domainIds = domainId ? allowed.filter((id) => id === domainId) : allowed;
 
+  const windows = await Promise.all(domainIds.map(async domainId => {
+    let policy;
+    try {
+      policy = await analyticsPolicy(domainId, getAuthenticatedOwnerId(req));
+    } catch (error) {
+      if (error.statusCode === 402) return null;
+      throw error;
+    }
+    return { domainId, timestamp: { $gte: new Date(Math.max(Date.now() - DISCOVERY_WINDOW_MS, +policy?.since || 0)) } };
+  }));
+  const visible = windows.filter(Boolean);
   const [data, discovered] = await Promise.all([
     AnalyticsKeyEvent.find({ domainId: { $in: domainIds } })
       .sort({ eventName: 1 })
       .lean(),
-    AnalyticsEvent.distinct('eventName', {
-      domainId: { $in: domainIds },
+    visible.length ? AnalyticsEvent.distinct('eventName', {
+      $or: visible,
       eventType: { $in: CUSTOM_EVENT_TYPES },
-      timestamp: { $gte: new Date(Date.now() - DISCOVERY_WINDOW_MS) },
-    }),
+    }) : [],
   ]);
 
   return res.json({

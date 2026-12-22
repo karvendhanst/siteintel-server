@@ -1,3 +1,4 @@
+import { ApiError } from '../../../common/errors/ApiError.js';
 import { asyncHandler } from '../../../common/errors/asyncHandler.js';
 import { cacheKeyOf, createResponseCache } from '../../analytics-core/cache.js';
 import {
@@ -90,6 +91,7 @@ export const getRealtime = widget('realtime', buildRealtime, {
 
 export const exportBreakdown = asyncHandler(async (req, res) => {
   const query = await buildWebQuery(req);
+  if (query.policy && !query.policy.csvExport) throw ApiError.forbidden('CSV export is not included with your access.');
   requireDimension(query);
   const csv = await buildBreakdownCsv(query);
   res.setHeader('Content-Type', 'text/csv; charset=utf-8');

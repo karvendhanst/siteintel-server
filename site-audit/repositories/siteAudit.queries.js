@@ -32,6 +32,7 @@ export function auditView(audit) {
       total: audit.lighthouseTotal,
       completed: audit.lighthouseCompleted,
       failed: audit.lighthouseFailed,
+      skipped: audit.lighthouseSkipped ?? 0,
     },
     crawl: audit.crawl,
     error:
