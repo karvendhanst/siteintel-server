@@ -1,0 +1,83 @@
+﻿import test from 'node:test';
+import assert from 'node:assert/strict';
+import { randomBytes } from 'node:crypto';
+import express from 'express';
+import mongoose from 'mongoose';
+import cookieParser from 'cookie-parser';
+import { seal, open, performance } from './google.js';
+
+test('encrypted credentials are bound to the SiteIntel owner', () => {
+  const key = randomBytes(32);
+  const stored = seal('one', 'secret', key);
+  assert.equal(open('one', stored, key), 'secret');
+  assert.throws(() => open('two', stored, key));
+  assert.throws(() => open('one', stored, randomBytes(32)));
+});
+
+test('only supported dates, dimensions and offsets reach Google', () => {
+  const input = { startDate: '2026-01-01', endDate: '2026-01-28', type: 'web', dimension: 'page' };
+  assert.deepEqual(performance(input).dimensions, ['page']);
+  for (const change of [{ offset: -1 }, { startDate: '2025-02-29' }, { dimension: 'unknown' }, { type: 'invalid' }])
+    assert.throws(() => performance({ ...input, ...change }));
+});
+
+test('consent, replay protection, scoped reports and disconnect', async t => {
+  Object.assign(process.env, { GOOGLE_GSC_CLIENT_ID: 'test', GOOGLE_GSC_CLIENT_SECRET: 'test',
+    GOOGLE_GSC_REDIRECT_URI: 'http://localhost/v1/seo/oauth2callback', SEO_FRONTEND_ORIGIN: 'http://localhost',
+    SEO_TOKEN_ENCRYPTION_KEY: randomBytes(32).toString('base64'), SEO_ENABLED: 'true' });
+  const { default: routes } = await import('./routes.js');
+  const { redisClient } = await import('../../config/redis.js');
+  const owner = new mongoose.Types.ObjectId().toString();
+  t.mock.method(redisClient, 'connect', async () => {});
+  t.mock.method(redisClient, 'get', async () => JSON.stringify({ _id: owner }));
+  t.mock.method(redisClient, 'set', async () => 'cached');
+  const model = mongoose.model('SearchConsoleConnection');
+  let row;
+  t.mock.method(model, 'updateOne', async (filter, update) => {
+    assert.equal(filter._id, owner);
+    if (filter.state) assert.equal(filter.state, row.state);
+    row = { ...row, _id: owner, ...update.$set };
+    return { matchedCount: 1 };
+  });
+  t.mock.method(model, 'findOneAndUpdate', async filter => {
+    if (filter.state !== row.state || filter.challenge !== row.challenge) return null;
+    delete row.challenge;
+    return row;
+  });
+  t.mock.method(model, 'findById', id => ({ lean: () => id === owner ? row : null }));
+  t.mock.method(model, 'findOneAndDelete', async filter => {
+    assert.equal(filter._id, owner);
+    const old = row;
+    row = null;
+    return old;
+  });
+  const app = express().use(cookieParser(), express.json()).use('/v1/seo', routes);
+  const server = app.listen(0, '127.0.0.1');
+  t.after(() => server.close());
+  await new Promise(resolve => server.once('listening', resolve));
+  const request = global.fetch;
+  const call = (path, method, body, cookie = 'wa_session_token=test') =>
+    request('http://127.0.0.1:' + server.address().port + '/v1/seo/' + path, {
+      redirect: 'manual', method, headers: { cookie, 'Content-Type': 'application/json' }, body: JSON.stringify(body)
+    });
+  t.mock.method(global, 'fetch', async (url, options) => {
+    if (url.endsWith('/token')) return Response.json(options.body.has('code')
+      ? { refresh_token: 'fake-refresh' } : { access_token: 'fake-access', expires_in: 3600 });
+    assert.equal(options.headers.Authorization, 'Bearer fake-access');
+    assert.ok(url.endsWith('/sites/sc-domain%3Aexample.org/searchAnalytics/query'));
+    return Response.json({ rows: [{ clicks: 4 }] });
+  });
+  const connect = await call('connect', 'POST', {});
+  const cookie = connect.headers.get('set-cookie').split(';')[0];
+  const callback = 'oauth2callback?code=fake&state=' + new URL((await connect.json()).url).searchParams.get('state');
+  const finish = async value => (await call(callback, 'GET', undefined, value)).headers.get('location');
+  assert.match(await finish('seo_verifier=wrong'), /expired/);
+  assert.match(await finish(cookie), /connected/);
+  assert.match(await finish(cookie), /expired/);
+  assert.notEqual(row.credential, 'fake-refresh');
+  const report = { kind: 'performance', site: 'sc-domain:example.org', dimension: 'summary',
+    startDate: '2026-01-01', endDate: '2026-01-28', type: 'web' };
+  assert.deepEqual(await (await call('reports', 'POST', report)).json(), [{ clicks: 4 }]);
+  assert.equal((await call('connection', 'DELETE')).status, 204);
+  assert.equal((await call('reports', 'POST', report)).status, 409);
+});

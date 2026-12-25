@@ -11,6 +11,7 @@ import { errorHandler } from './common/errors/errorHandler.js';
 import paymentRoutes, { webhook } from './modules/billing/routes/payment.routes.js';
 import publicPricingRoutes from './modules/billing/routes/publicPricing.routes.js';
 import authRoutes from './modules/auth/routes/auth.routes.js';
+import seoRoutes from './modules/seo/routes.js';
 import domainRoutes from './modules/domains/routes/domain.routes.js';
 import trackingRoutes from './modules/tracking/routes/tracking.routes.js';
 import webAnalyticsRoutes from './modules/web-analytics/routes/webAnalytics.routes.js';
@@ -79,6 +80,7 @@ if (siteAuditConfig.rabbitmq.url) {
 app.use('/v1/public/products', publicPricingRoutes);
 app.use('/v1/billing', paymentRoutes);
 app.use('/v1/auth', authRoutes);
+app.use('/v1/seo', seoRoutes);
 app.use('/v1/analytics/domains', domainRoutes);
 app.use('/v1/analytics/web', webAnalyticsRoutes);
 app.use('/v1/analytics', trackingRoutes);

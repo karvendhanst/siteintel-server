@@ -1,38 +1,40 @@
 (function () {
   'use strict';
 
-  if (window.__NDE_TRACKER_INITIALIZED__) return;
-  window.__NDE_TRACKER_INITIALIZED__ = true;
+  if (window.__SITEINTEL_TRACKER_INITIALIZED__) return;
 
   // ─── Script tag resolution ─────────────────────────────────────────────────
   var scriptTag =
     document.currentScript ||
-    document.querySelector('script[data-tracker-server]') ||
+    document.querySelector('script[data-site][data-key], script[data-tracker-server]') ||
     document.getElementById('customTracker');
 
   if (!scriptTag) return;
 
-  var serverUrl = (scriptTag.getAttribute('data-tracker-server') || '')
+  var compact = scriptTag.getAttribute('data-site') != null;
+  var serverUrl = (compact ? new URL('../../', scriptTag.src).href : scriptTag.getAttribute('data-tracker-server') || '')
     .replace(/\/v1\/analytics\/?$/i, '')
     .replace(/\/$/, '');
-  var domainId = scriptTag.getAttribute('data-tracker-domain-id');
-  var trackingKey = scriptTag.getAttribute('data-tracker-key');
-  var consentMode = scriptTag.getAttribute('data-tracker-consent') || 'granted';
+  var domainId = scriptTag.getAttribute(compact ? 'data-site' : 'data-tracker-domain-id');
+  var trackingKey = scriptTag.getAttribute(compact ? 'data-key' : 'data-tracker-key');
+  var consentMode = compact ? 'required' : scriptTag.getAttribute('data-tracker-consent') || 'granted';
   var visitorStorageKey = 'analytics_vid_' + domainId;
   var optOutStorageKey = 'analytics_opt_out_' + domainId;
   var sessionAttributionStorageKey = 'analytics_attribution_' + domainId;
 
   if (!serverUrl || !domainId || !trackingKey) {
-    console.error('[tracker] Missing data-tracker-server or data-tracker-domain-id');
+    console.error('[SiteIntel] Missing server, site ID or tracking key');
     return;
   }
 
+  window.__SITEINTEL_TRACKER_INITIALIZED__ = true;
+
   function disableTrackApi() {
-    window.NDEAnalytics = window.NDEAnalytics || {};
-    window.NDEAnalytics.track = function () {
+    window.SiteIntel = window.SiteIntel || {};
+    window.SiteIntel.track = function () {
       return false;
     };
-    window.NDEAnalytics.q = [];
+    window.SiteIntel.q = [];
   }
 
   if (localStorage.getItem(optOutStorageKey) === '1') {
@@ -44,15 +46,14 @@
     localStorage.getItem('analytics_consent_' + domainId) !== 'granted'
   ) {
     disableTrackApi();
-    console.info('[SiteIntel] Waiting for analytics consent. Call window.NDEAnalytics.grantConsent() after acceptance.');
-    window.NDEAnalytics.grantConsent = function () {
+    window.SiteIntel.grantConsent = function () {
       localStorage.setItem('analytics_consent_' + domainId, 'granted');
       window.location.reload();
     };
     return;
   }
-  window.NDEAnalytics = window.NDEAnalytics || {};
-  window.NDEAnalytics.optOut = function () {
+  window.SiteIntel = window.SiteIntel || {};
+  window.SiteIntel.optOut = function () {
     localStorage.setItem(optOutStorageKey, '1');
   };
 
@@ -513,17 +514,17 @@
 
   if (document.visibilityState === 'visible') presenceOn();
 
-  var queuedCalls = Array.isArray(window.NDEAnalytics.q) ? window.NDEAnalytics.q : [];
-  window.NDEAnalytics.track = function (name, params) {
+  var queuedCalls = Array.isArray(window.SiteIntel.q) ? window.SiteIntel.q : [];
+  window.SiteIntel.track = function (name, params) {
     try {
       return trackCustomEvent(name, params);
     } catch (_) {
       return false;
     }
   };
-  window.NDEAnalytics.q = [];
+  window.SiteIntel.q = [];
   queuedCalls.forEach(function (args) {
-    window.NDEAnalytics.track(args && args[0], args && args[1]);
+    window.SiteIntel.track(args && args[0], args && args[1]);
   });
 
   // ─── Lifecycle hooks ───────────────────────────────────────────────────────

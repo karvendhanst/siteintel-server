@@ -59,14 +59,9 @@ export const buildTrackingScript = (domain) => {
     domainId: domain.domainId,
     verificationStatus: domain.verificationStatus,
     isVerified: domain.verificationStatus === 'verified',
-    trackingScript: `<script>window.NDEAnalytics=window.NDEAnalytics||{};NDEAnalytics.q=NDEAnalytics.q||[];NDEAnalytics.track=NDEAnalytics.track||function(){NDEAnalytics.q.push(arguments)};</script>
-<script
-  src="${analyticsBaseUrl}/v1/analytics/custom-tracker.js"
-  data-tracker-server="${analyticsBaseUrl}"
-  data-tracker-domain-id="${domain.domainId}"
-  data-tracker-key="${domain.trackingKey || ''}"
-  data-tracker-consent="required"
-  defer></script>`,
+    trackingScript: `<script defer src="${analyticsBaseUrl}/v1/analytics/custom-tracker.js?v=2"
+  data-site="${domain.domainId}"
+  data-key="${domain.trackingKey || ''}"></script>`,
   };
 };
 
