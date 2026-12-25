@@ -7,12 +7,13 @@ import { periodStart } from './services/payment.service.js';
 test('only the four site products are listed and unfinished products stay locked',async()=>{
   const rows=await listProducts();
   assert.deepEqual(rows.map(p=>[p.code,p.amountPaise,p.available]),[
-    ['website_analytics',4900,true],['site_audit',4900,true],['seo_reports',4900,false],['all_access',9900,false]]);
+    ['website_analytics',4900,true],['site_audit',4900,true],['seo_reports',4900,true],['all_access',9900,false]]);
   assert.ok(rows.every(p=>p.limits.websites===1 && (p.available || !p.checkoutEnabled)));
   assert.equal(byCode.website_analytics.trial.analyticsEvents,2500);
   assert.equal(byCode.website_analytics.limits.analyticsEvents,25000);
   assert.equal(byCode.site_audit.validityDays,null);
   assert.equal(byCode.all_access.trial,null);
+  assert.equal(rows[2].checkoutEnabled,false);
 });
 test('renewal preserves periods and allows early activation only on exhaustion',()=>{
   const now=new Date(100), end=new Date(200);

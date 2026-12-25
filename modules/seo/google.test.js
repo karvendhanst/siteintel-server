@@ -25,12 +25,25 @@ test('consent, replay protection, scoped reports and disconnect', async t => {
   Object.assign(process.env, { GOOGLE_GSC_CLIENT_ID: 'test', GOOGLE_GSC_CLIENT_SECRET: 'test',
     GOOGLE_GSC_REDIRECT_URI: 'http://localhost/v1/seo/oauth2callback', SEO_FRONTEND_ORIGIN: 'http://localhost',
     SEO_TOKEN_ENCRYPTION_KEY: randomBytes(32).toString('base64'), SEO_ENABLED: 'true' });
-  const { default: routes } = await import('./routes.js');
+  const { default: routes, matchesHost } = await import('./routes.js');
   const { redisClient } = await import('../../config/redis.js');
   const owner = new mongoose.Types.ObjectId().toString();
   t.mock.method(redisClient, 'connect', async () => {});
   t.mock.method(redisClient, 'get', async () => JSON.stringify({ _id: owner }));
   t.mock.method(redisClient, 'set', async () => 'cached');
+  assert.equal(matchesHost('sc-domain:example.org','example.org'),true);
+  assert.equal(matchesHost('https://example.org.attacker.test/','example.org'),false);
+  const Domain = mongoose.model('analytics_Domain');
+  t.mock.method(Domain,'findOne',filter=>({session:()=>({lean:async()=>filter.ownerId===owner && filter.domainId==='site' ? {host:'example.org'} : null})}));
+  let grant = null;
+  t.mock.method(mongoose.connection,'collection',name=>{
+    assert.equal(name,'billing_grants');
+    return {findOne:async filter=>{
+      assert.equal(filter.ownerId,owner);
+      assert.equal(filter.domainIds,'site');
+      return grant;
+    }};
+  });
   const model = mongoose.model('SearchConsoleConnection');
   let row;
   t.mock.method(model, 'updateOne', async (filter, update) => {
@@ -64,6 +77,7 @@ test('consent, replay protection, scoped reports and disconnect', async t => {
     if (url.endsWith('/token')) return Response.json(options.body.has('code')
       ? { refresh_token: 'fake-refresh' } : { access_token: 'fake-access', expires_in: 3600 });
     assert.equal(options.headers.Authorization, 'Bearer fake-access');
+    if (url.endsWith('/sites')) return Response.json({siteEntry:[{siteUrl:'sc-domain:example.org'},{siteUrl:'sc-domain:another.org'}]});
     assert.ok(url.endsWith('/sites/sc-domain%3Aexample.org/searchAnalytics/query'));
     return Response.json({ rows: [{ clicks: 4 }] });
   });
@@ -75,8 +89,12 @@ test('consent, replay protection, scoped reports and disconnect', async t => {
   assert.match(await finish(cookie), /connected/);
   assert.match(await finish(cookie), /expired/);
   assert.notEqual(row.credential, 'fake-refresh');
-  const report = { kind: 'performance', site: 'sc-domain:example.org', dimension: 'summary',
-    startDate: '2026-01-01', endDate: '2026-01-28', type: 'web' };
+  const report = { domainId:'site', kind: 'performance', site: 'sc-domain:example.org', dimension: 'summary',
+    startDate: new Date(Date.now()-7*86400000).toISOString().slice(0,10), endDate:new Date(Date.now()-3*86400000).toISOString().slice(0,10), type: 'web' };
+  assert.deepEqual(await (await call('reports','POST',{domainId:'site',kind:'sites'})).json(),['sc-domain:example.org']);
+  assert.equal((await call('reports','POST',report)).status,402);
+  grant={limits:{historyDays:90}};
+  assert.equal((await call('reports','POST',{...report,site:'sc-domain:another.org'})).status,403);
   assert.deepEqual(await (await call('reports', 'POST', report)).json(), [{ clicks: 4 }]);
   assert.equal((await call('connection', 'DELETE')).status, 204);
   assert.equal((await call('reports', 'POST', report)).status, 409);

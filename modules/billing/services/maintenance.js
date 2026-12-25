@@ -20,6 +20,7 @@ export async function ensureIndexes() {
   await db('billing_outbox').createIndex({nextAt:1},{sparse:true});
   await db('billing_outbox').createIndex({expiresAt:1},{expireAfterSeconds:0});
   await db('email_challenges').createIndex({expiresAt:1},{expireAfterSeconds:0});
+  await db('seo_snapshots').createIndex({expiresAt:1},{expireAfterSeconds:0});
   await db('billing_trials').createIndex({ownerId:1,state:1});
   for (const name of collections) await db(name).createIndex({domainId:1,expiresAt:1});
 }

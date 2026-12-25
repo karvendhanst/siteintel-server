@@ -7,9 +7,9 @@ const audit = { auditRuns: 1, concurrentAudits: 1, pagesPerAudit: 100, lighthous
 const seo = { properties: 1, historyDays: 90, seoGraceDays: 30 };
 function product(code, name, description, limits, trial, modules = [code]) {
   const bundle = modules.length > 1;
-  const available = !modules.includes('seo_reports');
+  const available = !bundle;
   return {
-    code, name, description, version: 1, scope: 'domain', modules, available, active: true,
+    code, name, description, version: 1, scope: 'domain', modules, available, purchasable: !modules.includes('seo_reports'), active: true,
     type: bundle ? 'bundle' : 'module', billingType: code === 'site_audit' ? 'one_time' : 'prepaid',
     currency: 'INR', amountPaise: bundle ? 9900 : 4900, validityDays: code === 'site_audit' ? null : 30,
     limits: { websites: 1, ...limits }, trial,

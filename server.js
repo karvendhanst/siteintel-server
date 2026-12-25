@@ -89,10 +89,7 @@ if (siteAuditConfig.rabbitmq.url) {
 app.use('/v1/public/products', publicPricingRoutes);
 app.use('/v1/billing', paymentRoutes);
 app.use('/v1/auth', authRoutes);
-app.use('/v1/seo', (req, res, next) => {
-  if (req.method === 'DELETE' && req.path === '/connection') return next();
-  res.status(403).json({ success: false, code: 'PRODUCT_UNAVAILABLE', message: 'SEO Reports are coming soon.' });
-}, seoRoutes);
+app.use('/v1/seo', seoRoutes);
 app.use('/v1/analytics/domains', domainRoutes);
 app.use('/v1/analytics/web', webAnalyticsRoutes);
 app.use('/v1/analytics', trackingRoutes);

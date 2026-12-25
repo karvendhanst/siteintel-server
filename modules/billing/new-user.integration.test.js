@@ -38,6 +38,12 @@ test('fresh signup, website, independent trials, audit recovery and account isol
   app.use('/tracking',tracking);
   app.use('/billing',payments);
   app.use('/products',pricing);
+  const encryptionKey = Buffer.alloc(32,7);
+  Object.assign(process.env,{SEO_ENABLED:'true',GOOGLE_GSC_CLIENT_ID:'fixture',GOOGLE_GSC_CLIENT_SECRET:'fixture',
+    SEO_TOKEN_ENCRYPTION_KEY:encryptionKey.toString('base64'),SEO_FRONTEND_ORIGIN:'https://example.test',
+    GOOGLE_GSC_REDIRECT_URI:'https://example.test/v1/seo/oauth2callback'});
+  const {default:seo}=await import('../seo/routes.js');
+  app.use('/seo',seo);
   app.use(errorHandler);
   const server=app.listen(0,'127.0.0.1');
   await new Promise(resolve=>server.once('listening',resolve));
@@ -65,7 +71,7 @@ test('fresh signup, website, independent trials, audit recovery and account isol
     if (r.headers.has('set-cookie')) cookie=r.headers.get('set-cookie').split(';')[0];
     const result=r.status===204?{}:await r.json();
     assert.equal(r.status,expected,path+' '+(result.message||r.status));
-    return result.data;
+    return path.startsWith('/seo/') ? result : result.data;
   }
   const account={name:'First user',email:'first@example.test',password:randomUUID()};
   await call('/auth/register',account,400);
@@ -130,6 +136,30 @@ test('fresh signup, website, independent trials, audit recovery and account isol
   assert.equal(await Audit.countDocuments(),2);
   for(let i=2;i<10;i++) await call('/websites',{...body,domainUrl:'site'+i+'.test'},201);
   await call('/websites',{...body,domainUrl:'extra.test'},409);
+  const {seal}=await import('../seo/google.js');
+  await mongoose.model('SearchConsoleConnection').create({_id:user.id,credential:seal(user.id,'fixture',encryptionKey)});
+  let syncFailed=true;
+  let reads=0;
+  t.mock.method(globalThis,'fetch',async target=>{
+    if(target.endsWith('/token')) return Response.json({access_token:'test',expires_in:3600});
+    if(target.endsWith('/sites')) return Response.json({siteEntry:[{siteUrl:'sc-domain:example.test'}]});
+    if(syncFailed) return Response.json({error:'unavailable'},{status:502});
+    reads++;
+    return Response.json({rows:[{clicks:7}]});
+  });
+  const trial={domainId,site:'sc-domain:example.test'};
+  const state=()=>call('/seo/access?domainId='+domainId);
+  await call('/seo/trial',{...trial,site:'sc-domain:another.test'},403);
+  await call('/seo/trial',trial,502);
+  assert.equal((await state()).eligible,true);
+  syncFailed=false;
+  await call('/seo/trial',trial);
+  const report=await state();
+  assert.equal(report.snapshot.rows.summary[0].clicks,7);
+  assert.equal(Date.parse(report.snapshot.endDate)-Date.parse(report.snapshot.startDate),27*86400000);
+  assert.equal((await call('/seo/access?domainId='+second.domainId)).active,false);
+  await call('/seo/trial',trial,409);
+  assert.equal(reads,7);
   await call('/auth/register/code',{email:'second@example.test'});
   await call('/auth/register',{...account,email:'second@example.test',code:pin},201);
   assert.deepEqual(await call('/websites'),[]);

@@ -28,7 +28,7 @@ try {
   let authRequests = 0, catalogs = 0;
   page.on('request', async req => {
     const path = new URL(req.url()).pathname;
-    const document = ['/register','/websites','/overview','/billing', '/pricing', '/demo', '/analytics', '/audit'].includes(path);
+    const document = ['/seo-reports','/register','/websites','/overview','/billing', '/pricing', '/demo', '/analytics', '/audit'].includes(path);
     if (document || /^\/assets\/[\w.-]+$/.test(path)) {
       const file = document ? '/index.html' : path;
       const contentType = { html:'text/html', css:'text/css', js:'text/javascript', svg:'image/svg+xml' }[file.split('.').pop()];
@@ -41,7 +41,7 @@ try {
     if (key) return req.respond({ contentType: 'application/json', headers: {
       'access-control-allow-origin':'http://localhost:5173', 'access-control-allow-credentials':'true',
       'access-control-allow-headers':'content-type',
-    }, body: JSON.stringify({ success: true, enforceAnalytics: true, enforceLighthouse: true, enforceAudits: true, data: routes[key] }) });
+    }, body: JSON.stringify(key.startsWith('/seo/') ? routes[key] : { success: true, enforceAnalytics: true, enforceLighthouse: true, enforceAudits: true, data: routes[key] }) });
     return req.abort();
   });
   await page.evaluateOnNewDocument(() => {
@@ -50,8 +50,20 @@ try {
     };
   });
   await page.goto('http://localhost:5173/billing');
+  page.on('pageerror',e=>console.error(e.message));
   const wait = text => page.waitForFunction(s => document.body.innerText.includes(s), { timeout: 5000 }, text);
+  const checkHeader = async title => {
+    const header = await page.evaluate(() => ({
+      count: document.querySelectorAll('main h1').length,
+      title: document.querySelector('main > header h1')?.textContent,
+      description: document.querySelector('main > header p')?.textContent
+    }));
+    assert.equal(header.count, 1);
+    assert.equal(header.title, title);
+    assert.ok(header.description?.trim().length > 20);
+  };
   await wait('events used');
+  await checkHeader('Billing & Usage');
   await page.waitForSelector('a[download]');
   const click = text => page.evaluate(s=>[...document.querySelectorAll('button')].find(b=>b.innerText.toLowerCase().includes(s)).click(),text);
   for (const width of [360,768,1440]) {
@@ -73,28 +85,104 @@ try {
   routes['/analytics/domains/']=[];
   await page.goto('http://localhost:5173/register');
   await wait('Create your account');
+  const checkAuthSize = async () => {
+    await page.evaluate(()=>document.fonts.ready);
+    for(const [width,height] of [[1280,582],[1024,510],[375,667],[320,568]]) {
+      await page.setViewport({width,height});
+      assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth &&
+        document.documentElement.scrollHeight<=innerHeight), 'Auth overflow at '+width+'x'+height);
+    }
+    await page.setViewport({width:1120,height:700});
+  };
+  await checkAuthSize();
+  const captureAuth = async name => {
+    await page.evaluate(()=>document.fonts.ready);
+    await page.screenshot({path:'../'+name+'.png'});
+  };
+  if(process.env.AUTH_PREVIEW) {
+    await page.setViewport({width:1120,height:700});
+    await captureAuth('signup-dark');
+    await page.click('button[aria-label="Switch to light mode"]');
+    await captureAuth('signup-light');
+    await page.click('.auth-tools a');
+    await wait('Sign in to SiteIntel');
+    await checkAuthSize();
+    await page.setViewport({width:375,height:760});
+    await captureAuth('login-mobile');
+    await page.click('.auth-tools a');
+    await wait('Create your account');
+  }
   await page.type('input[autocomplete=name]','New user');
   await page.type('input[type=email]','new@example.test');
   await page.type('input[type=password]','fixture-only');
   await page.click('button[type=submit]');
   await wait('Verify your email');
   await wait('Resend in');
+  await checkAuthSize();
+  await page.setViewport({width:375,height:760});
+  if(process.env.AUTH_PREVIEW) {
+    await captureAuth('otp-mobile');
+    await page.setViewport({width:1440,height:800});
+  }
   assert.ok(await page.$eval('button[type=submit]',button=>button.disabled));
+  const fields = '[role=group][aria-label="Six-digit verification code"] input';
+  assert.equal((await page.$$(fields)).length,6);
   await page.type('input[autocomplete=one-time-code]','123456');
+  assert.equal(await page.$$eval(fields,els=>els.map(e=>e.value).join('')),'123456');
+  await page.keyboard.press('Backspace');
+  assert.ok(await page.$eval('button[type=submit]',button=>button.disabled));
+  await page.$eval(fields,el=>{
+    const data=new DataTransfer();
+    data.setData('text/plain','123 456');
+    el.dispatchEvent(new ClipboardEvent('paste',{clipboardData:data,bubbles:true,cancelable:true}));
+  });
+  await page.waitForSelector('button[type=submit]:enabled');
   await page.click('button[type=submit]');
   await wait('Connect your first website');
-  await click('register domain');
+  await checkHeader('Overview');
+  assert.ok(await page.$('main svg image[href*="siteintel-mark"]'));
+  if (process.env.SETUP_PREVIEW) {
+    for (const mode of ['dark','light']) {
+      await page.waitForSelector('main svg image');
+      await new Promise(resolve=>setTimeout(resolve,400));
+      await page.screenshot({path:'../setup-'+mode+'.png',clip:{x:565,y:140,width:540,height:365}});
+      if(mode==='dark') await page.click('button[aria-label="Switch to light mode"]');
+    }
+  }
+  await page.click('main a[href="/websites"]');
   await wait('Add Domain');
+  await checkHeader('Domain Registration');
   routes['/auth/me']=routes['/auth/register'];
   routes['/billing/payments']={payments:[]};
   await page.goto('http://localhost:5173/billing');
-  await wait('Register or verify a website for free');
+  await wait('Manage access by website');
+  // Exercise each setup illustration.
+  for (const [path,label] of [['analytics','See how visitors find you'],['audit','Check your website health'],['seo-reports','Explore search performance']]) {
+    await page.goto('http://localhost:5173/'+path);
+    await wait(label);
+    await checkHeader({analytics:'Analytics',audit:'Site Audit','seo-reports':'SEO Reports'}[path]);
+  }
+  await page.goto('http://localhost:5173/billing');
   routes['/analytics/domains/']=[site];
   routes['/analytics/domains/test/access']=[];
   routes['/billing/trials'].emailVerified=false;
   await page.reload();
   await wait('Verify your email to start free trials');
   assert.ok(await page.evaluate(()=>[...document.querySelectorAll('button')].some(b=>/72-hour/i.test(b.innerText) && b.disabled)));
+  routes['/seo/connection']={connected:false};
+  await page.goto('http://localhost:5173/seo-reports');
+  await wait('Connect Google Search Console');
+  await checkHeader('SEO Reports');
+  routes['/seo/connection']={connected:true};
+  routes['/seo/access']={active:false,eligible:true,emailVerified:true,trial:{hours:24,historyDays:28}};
+  routes['/seo/reports']=['sc-domain:example.test'];
+  await page.reload();
+  await wait('Start free SEO trial');
+  routes['/seo/access']={active:true,expiresAt:new Date(Date.now()+86400000),snapshot:{site:'sc-domain:example.test',startDate:'2026-01-01',endDate:'2026-01-28',rows:{query:[{keys:['fixture query'],clicks:10}]}}};
+  routes['/seo/trial']={success:true};
+  await click('start free seo trial');
+  await wait('fixture query');
+  console.log('SEO connection, property selection and trial snapshot passed.');
   console.log('New-user signup, empty website state and email gate passed.');
   assert.deepEqual(errors,[]);
   console.log('Responsive billing, receipts, mock checkout and catalog passed.');
