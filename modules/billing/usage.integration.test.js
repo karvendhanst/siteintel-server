@@ -1,5 +1,8 @@
 ﻿import test from 'node:test';
 import assert from 'node:assert/strict';
+import AnalyticsSession from '../../models/analytics/AnalyticsSession.model.js';
+import { WebAnalyticsRepository } from '../web-analytics/repositories/webAnalytics.repository.js';
+import { auditSummary } from '../../site-audit/repositories/siteAudit.queries.js';
 import { verifyCheckout, processWebhook } from './services/payment.service.js';
 import { products } from './catalog.config.js';
 import { randomUUID, createHmac } from 'node:crypto';
@@ -40,6 +43,19 @@ test('replica set serializes the final unit, restores it once and rolls back ana
     const ids = env => scopes.distinct('_id',grantScope(env));
     assert.deepEqual((await ids({NODE_ENV:'production',RAZORPAY_MODE:'test'})).sort(),['fixture','order0']);
     assert.deepEqual((await ids({RAZORPAY_MODE:'test'})).sort(),['fixture','order1','order2']);
+    await t.test('analytics schema, unique index, aggregation and audit pipelines', async () => {
+      await AnalyticsSession.createIndexes();
+      await assert.rejects(new AnalyticsSession({ domainId }).validate(), { name:'ValidationError' });
+      const session = { domainId, sessionId:randomUUID(), visitorId:'visitor', pageCount:3 };
+      await AnalyticsSession.create(session);
+      await assert.rejects(AnalyticsSession.create(session), { code:11000 });
+      const summary = await WebAnalyticsRepository.getSummary({ domainId });
+      assert.equal(summary.visits,1);
+      assert.equal(summary.views,3);
+      const _id = new mongoose.Types.ObjectId();
+      const report = await auditSummary({ _id, status:'running', pagesCrawled:0 });
+      assert.equal(report.audit.id,String(_id));
+    });
     const attempts = await Promise.allSettled(['a','b'].map(operationId => reserveUsage({
       ownerId, domainId, operationId, meter: 'auditRuns', pages: 5,
     })));

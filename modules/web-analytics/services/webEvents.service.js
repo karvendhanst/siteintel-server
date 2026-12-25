@@ -357,7 +357,7 @@ export const updateDefinition = async ({ domainId, userId }, id, input) => {
   const updated = await AnalyticsCustomEvent.findOneAndUpdate(
     { _id: existing._id, domainId },
     { $set: { ...value, status, updatedBy: userId }, $inc: { version: 1 } },
-    { new: true }
+    { returnDocument: 'after' }
   ).lean();
   await notifyChanged(domainId, { definitions: true });
   return toDefinitionDto(updated);

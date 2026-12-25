@@ -38,7 +38,7 @@ export class DomainRepository {
     return AnalyticsDomain.findOneAndUpdate(
       { domainId: String(domainId), ownerId: String(ownerId) },
       { $set: update },
-      { new: true }
+      { returnDocument: 'after' }
     ).lean();
   }
 

@@ -49,7 +49,7 @@ export const processPageView = async (data, settle) => {
       geo = await AnalyticsIpLocation.findOneAndUpdate(
         { ip: cleanIp },
         { $setOnInsert: { ...resolvedGeo, ip: cleanIp } },
-        { upsert: true, new: true, setDefaultsOnInsert: true }
+        { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true }
       ).lean();
     } catch (err) {
       if (err.code !== 11000) throw err;
@@ -108,7 +108,7 @@ async function persistPageView(data, geo, now, expiresAt) {
       $setOnInsert: { firstSeenAt: exitTime },
       $max: { lastSeenAt: exitTime, ...(expiresAt && { expiresAt }) },
     },
-    { upsert: true, new: true, includeResultMetadata: true }
+    { upsert: true, returnDocument: 'after', includeResultMetadata: true }
   );
   const isNewVisitor = Boolean(visitorResult.lastErrorObject?.upserted);
 
@@ -156,7 +156,7 @@ async function persistPageView(data, geo, now, expiresAt) {
         maxScroll,
       },
     },
-    { upsert: true, new: true, includeResultMetadata: true }
+    { upsert: true, returnDocument: 'after', includeResultMetadata: true }
   );
   const isNewSession = Boolean(sessionResult.lastErrorObject?.upserted);
 
@@ -417,7 +417,7 @@ export const closeInactiveSessions = async () => {
         const closed = await AnalyticsSession.findOneAndUpdate(
           { _id: session._id, sessionEnded: false },
           { $set: { sessionEnded: true, endTime: session.lastActivity } },
-          { new: true }
+          { returnDocument: 'after' }
         ).lean();
         if (!closed) return null;
 

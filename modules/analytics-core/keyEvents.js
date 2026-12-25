@@ -121,7 +121,7 @@ export const markConversion = async ({ domainId, eventName, countingMethod, user
       },
       $setOnInsert: { domainId, eventName, createdBy: userId },
     },
-    { upsert: true, new: true, setDefaultsOnInsert: true }
+    { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true }
   ).lean();
 };
 
@@ -135,7 +135,7 @@ export const unmarkConversion = async ({ domainId, eventName, userId = null }) =
   return AnalyticsKeyEvent.findOneAndUpdate(
     { domainId, eventName },
     { $set: { isKeyEvent: false, disabledAt: now, activePeriods: periods, updatedBy: userId } },
-    { new: true }
+    { returnDocument: 'after' }
   ).lean();
 };
 
@@ -143,5 +143,5 @@ export const setCountingMethod = async ({ domainId, eventName, countingMethod, u
   AnalyticsKeyEvent.findOneAndUpdate(
     { domainId, eventName },
     { $set: { countingMethod, updatedBy: userId } },
-    { new: true }
+    { returnDocument: 'after' }
   ).lean();

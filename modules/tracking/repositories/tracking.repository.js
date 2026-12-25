@@ -12,7 +12,7 @@ export class TrackingRepository {
       { $setOnInsert: data },
       {
         upsert: true,
-        new: true,
+        returnDocument: 'after',
         setDefaultsOnInsert: true,
         includeResultMetadata: true,
         lean: true,

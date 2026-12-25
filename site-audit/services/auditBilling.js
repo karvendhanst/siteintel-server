@@ -35,7 +35,7 @@ export async function failQueuedAudit(id) {
   const failed = await Audit.findOneAndUpdate({ _id: id, status: 'queued' }, {
     $set: { status: 'failed', errorCode: 'QUEUE_FAILED', errorDetail: 'Could not queue this audit.',
       failedPhase: 'queued', completedAt: new Date() },
-  }, { new: true }).lean();
+  }, { returnDocument: 'after' }).lean();
   await settleAudit(failed);
   return Boolean(failed);
 }
@@ -52,7 +52,7 @@ export async function recoverAuditUsage() {
           _id: audit._id, billingPending: true, status: audit.status, updatedAt: audit.updatedAt,
         }, { $set: { status: audit.status === 'cancelling' ? 'cancelled' : 'failed',
           completedAt: new Date(), errorCode: 'AUDIT_TIMEOUT', errorDetail: 'Audit stopped responding.' } },
-        { new: true }).lean();
+        { returnDocument: 'after' }).lean();
       }
       await settleAudit(audit);
     } catch (err) {
