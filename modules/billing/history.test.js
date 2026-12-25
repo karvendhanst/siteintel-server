@@ -1,13 +1,14 @@
 ﻿import test from 'node:test';
 import assert from 'node:assert/strict';
 import mongoose from 'mongoose';
+import { accessMode } from './services/paymentScope.js';
 import { paymentHistory } from './services/history.service.js';
 import { receipt, openCheckout } from '../../../frontend/src/features/billing/checkout.js';
 
 test('history enforces account and settled state filters, projects public fields and pages results', async t => {
   const cursor = {
     find(query, { projection }) {
-      assert.deepEqual(query, { ownerId: 'customer', state: { $in: ['paid', 'refunded'] } });
+      assert.deepEqual(query, { ownerId: 'customer', key: new RegExp('^rzp_' + accessMode() + '_'), paymentMode: { $in: [accessMode(), null] }, state: { $in: ['paid', 'refunded'] } });
       assert.equal(projection._id, 0);
       assert.equal(projection.key, undefined);
       assert.equal(projection['product.amountPaise'], 1);
@@ -34,5 +35,7 @@ test('receipts preserve paise and refund details, checkout rejects changed amoun
   assert.match(text, /INR 9\.25/);
   assert.match(text, /Refunded: 2026-10-10/);
   assert.match(text, /pay_test/);
-  assert.throws(() => openCheckout({ currency: 'INR', amount: 950 }, product), /Price changed/);
+  const order = {mode:'live',key:'rzp_live_fixture',order_id:'order_123',currency:'INR',amount:950};
+  assert.throws(() => openCheckout(order, product, 'live'), /Price changed/);
+  assert.throws(() => openCheckout(order, product, 'test'), /configuration changed/);
 });

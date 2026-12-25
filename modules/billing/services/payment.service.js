@@ -1,10 +1,11 @@
+import { grantScope } from './paymentScope.js';
 ﻿import { createHash } from 'node:crypto';
 import mongoose from 'mongoose';
 import { z } from 'zod';
 import { ApiError } from '../../../common/errors/ApiError.js';
 import Domain from '../../../models/analytics/AnalyticsDomain.model.js';
 import { listProducts } from './catalog.service.js';
-import { authenticateSignature, checkoutEnabled, razorpay } from './razorpay.js';
+import { assertPaymentMode, authenticateSignature, checkoutEnabled, razorpay } from './razorpay.js';
 
 const orders = () => mongoose.connection.collection('billing_orders');
 const grants = () => mongoose.connection.collection('billing_grants');
@@ -28,9 +29,22 @@ function parse(schema, input) {
   return result.data;
 }
 
+function checkOrderMode(order) {
+  const mode = assertPaymentMode();
+  if ((order.paymentMode !== undefined && order.paymentMode !== mode) ||
+      typeof order.key !== 'string' || !order.key.startsWith('rzp_' + mode + '_')) {
+    throw ApiError.conflict('Payment environment mismatch.');
+  }
+  return mode;
+}
+
 function checkout(order) {
+  const mode = checkOrderMode(order);
+  if (!checkoutEnabled() || order.key !== process.env.RAZORPAY_KEY_ID) {
+    throw ApiError.serviceUnavailable('Checkout unavailable.');
+  }
   if (order.state !== 'ready') throw ApiError.conflict('Order is ' + order.state + '.');
-  return { key: order.key, order_id: order.providerId, amount: order.product.amountPaise,
+  return { mode, key: order.key, order_id: order.providerId, amount: order.product.amountPaise,
     currency: order.product.currency, name: 'SiteIntel', description: order.product.name };
 }
 
@@ -54,10 +68,10 @@ export async function previewOrder(ownerId,input) {
   const selection = parse(orderInput.omit({requestId:true}),input);
   const product = await validateSelection(ownerId,selection);
   const now = new Date();
-  const rows = await grants().find({ownerId,domainIds:selection.domainIds[0],expiresAt:{$gt:now}}).toArray();
+  const rows = await grants().find({...grantScope(), ownerId,domainIds:selection.domainIds[0],expiresAt:{$gt:now}}).toArray();
   const startsAt = periodStart(product,rows,now,selection.immediate);
   const expiresAt = product.validityDays ? new Date(+startsAt+product.validityDays*86400000) : null;
-  return {startsAt,expiresAt,amountPaise:product.amountPaise,currency:product.currency,taxPaise:0};
+  return {mode:assertPaymentMode(),startsAt,expiresAt,amountPaise:product.amountPaise,currency:product.currency,taxPaise:0};
 }
 
 export async function createOrder(ownerId,input) {
@@ -65,7 +79,7 @@ export async function createOrder(ownerId,input) {
   const {code,version,domainIds,requestId,immediate} = selection;
   const product = await validateSelection(ownerId,selection);
   const _id = createHash('sha256').update(ownerId + ':' + requestId).digest('hex').slice(0, 40);
-  const order = { _id, ownerId, product, domainIds, immediate, key: process.env.RAZORPAY_KEY_ID,
+  const order = { _id, ownerId, product, domainIds, immediate, paymentMode: assertPaymentMode(), key: process.env.RAZORPAY_KEY_ID,
     state: 'creating', createdAt: new Date() };
   try {
     await orders().insertOne(order);
@@ -96,11 +110,14 @@ export async function createOrder(ownerId,input) {
 }
 
 export function paymentState(order, payment, id) {
-  if (payment.id !== id || payment.order_id !== order.providerId ||
+  if (!payment || !Number.isSafeInteger(payment.amount) || payment.amount <= 0 ||
+      !Number.isSafeInteger(payment.amount_refunded) || payment.amount_refunded < 0 ||
+      payment.amount_refunded > payment.amount || payment.id !== id || payment.order_id !== order.providerId ||
       payment.amount !== order.product.amountPaise || payment.currency !== order.product.currency) {
     throw ApiError.conflict('PAYMENT_VERIFICATION_FAILED');
   }
-  if (payment.status === 'refunded' || payment.amount_refunded === payment.amount) return 'refunded';
+  if (payment.amount_refunded === payment.amount) return 'refunded';
+  if (payment.status === 'refunded') throw ApiError.conflict('Inconsistent refund amount.');
   if (payment.status === 'failed') return 'failed';
   if (payment.status !== 'captured' || payment.captured !== true) return 'pending';
   return 'paid';
@@ -117,6 +134,7 @@ export function periodStart(product, rows, now, immediate = false) {
 }
 
 async function reconcile(order, id, fetched) {
+  checkOrderMode(order);
   const remote = fetched ?? await razorpay('payments/' + parse(paymentId, id));
   const state = paymentState(order, remote, id);
   if (state === 'pending' || state === 'failed') {
@@ -128,14 +146,18 @@ async function reconcile(order, id, fetched) {
     if (!current || (current.paymentId && current.paymentId !== id)) {
       throw ApiError.conflict('Conflicting payment. Review required.');
     }
+    const paymentMode = checkOrderMode(current);
+    paymentState(current, remote, id);
+    if (current.state === 'refunded') return { state: current.state };
     if (remote.amount_refunded > 0 && state !== 'refunded') {
       await orders().updateOne({_id:order._id},{$set:{refundReview:true,amountRefunded:remote.amount_refunded}},{session});
     }
-    if (current.state === 'refunded' || current.state === state) return { state: current.state };
+    if (current.state === state) return { state: current.state };
     const now = new Date();
     const _id = 'purchase:' + order._id;
     await orders().updateOne({ _id: order._id }, {
-      $set: { state, paymentId: id, [state + 'At']: now },
+      $set: { state, paymentId: id, [state + 'At']: now,
+        ...(state === 'refunded' && { refundReview: false, amountRefunded: remote.amount_refunded }) },
     }, { session });
     if (state === 'paid') {
       const { code, name, version, limits, features, validityDays } = current.product;
@@ -143,10 +165,10 @@ async function reconcile(order, id, fetched) {
       // Serialize captures for the same site before calculating a renewal.
       await mongoose.connection.collection('users').updateOne({_id:new mongoose.Types.ObjectId(ownerId)},
         {$inc:{billingRevision:1}},{session});
-      const rows = await grants().find({ownerId,domainIds:domainIds[0],expiresAt:{$gt:now}}, {session}).toArray();
+      const rows = await grants().find({...grantScope(), ownerId,domainIds:domainIds[0],expiresAt:{$gt:now}}, {session}).toArray();
       const startsAt = periodStart(current.product,rows,now,current.immediate);
       await grants().insertOne({
-        _id, code, name, version, limits, features, ownerId, domainIds, purchaseId:current._id,
+        _id, paymentMode, code, name, version, limits, features, ownerId, domainIds, purchaseId:current._id,
         startsAt, expiresAt: validityDays == null ? null : new Date(+startsAt + validityDays * 86400000),
         used: {}, createdAt:now
       }, {session});
@@ -161,6 +183,7 @@ export async function verifyCheckout(ownerId, input) {
   const data = parse(confirmation, input);
   const order = await orders().findOne({ ownerId, providerId: data.razorpay_order_id });
   if (!order) throw ApiError.notFound('Order not found.');
+  checkOrderMode(order);
   authenticateSignature(order.providerId + '|' + data.razorpay_payment_id,
     data.razorpay_signature, process.env.RAZORPAY_KEY_SECRET);
   return reconcile(order, data.razorpay_payment_id);
@@ -168,6 +191,7 @@ export async function verifyCheckout(ownerId, input) {
 
 export async function processWebhook(raw, signature) {
   if (!Buffer.isBuffer(raw)) throw ApiError.badRequest('Expected JSON.');
+  assertPaymentMode();
   authenticateSignature(raw, signature, process.env.RAZORPAY_WEBHOOK_SECRET);
   let event;
   try { event = JSON.parse(raw.toString('utf8')); }
@@ -177,7 +201,8 @@ export async function processWebhook(raw, signature) {
   const id = parse(paymentId, refund ? event.payload?.refund?.entity?.payment_id : event.payload?.payment?.entity?.id);
   const fetched = refund ? await razorpay('payments/' + id) : undefined;
   const providerId = refund ? fetched.order_id : event.payload?.payment?.entity?.order_id;
-  if (typeof providerId !== 'string') throw ApiError.badRequest('Invalid order.');
+  if (typeof providerId !== 'string' || !/^order_[a-zA-Z0-9]{1,64}$/.test(providerId) ||
+      (event.payload?.order && event.payload.order.entity?.id !== providerId)) throw ApiError.badRequest('Invalid order.');
   const order = await orders().findOne({ providerId });
   if (!order) return;
   if (refund && !fetched.amount_refunded) throw ApiError.serviceUnavailable('Refund pending.');
@@ -187,13 +212,14 @@ export async function processWebhook(raw, signature) {
 
 // Repair missed callbacks using the provider's captured payment, never client state.
 export async function reconcilePending() {
-  if (!checkoutEnabled()) return;
+  try { assertPaymentMode(); } catch { return; }
   const now = new Date();
   const pending = await orders().find({state:'ready',key:process.env.RAZORPAY_KEY_ID,
     createdAt:{$lt:new Date(+now-120000),$gt:new Date(+now-7*86400000)},
     $or:[{checkedAt:null},{checkedAt:{$lt:new Date(+now-900000)}}]
   }).sort({checkedAt:1}).limit(5).toArray();
   for (const order of pending) {
+    if (order.paymentMode !== undefined && order.paymentMode !== process.env.RAZORPAY_MODE) continue;
     const lock = await orders().updateOne({_id:order._id,state:'ready',checkedAt:order.checkedAt||null},{$set:{checkedAt:now}});
     if (!lock.modifiedCount) continue;
     const remote = await razorpay('orders/'+order.providerId+'/payments');

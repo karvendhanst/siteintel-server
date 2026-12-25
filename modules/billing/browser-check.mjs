@@ -21,8 +21,8 @@ try {
     '/analytics/domains/test/access': [{ ...product, trial:false, startsAt:new Date(), expiresAt:new Date(Date.now()+86400000), active: true, auditSlots: 1, remaining: { auditRuns: 3, lighthouseRuns: 2, analyticsPageviews: 9000, analyticsEvents: 8000 } }],
     '/public/products': products.map(p=>({...p,checkoutEnabled:p.available})),
     '/billing/payments': { payments: [{ product, paymentId: 'pay_test', state: 'paid', paidAt: new Date() }] },
-    '/billing/checkout-preview': { startsAt:new Date(), expiresAt:new Date(Date.now()+30*86400000), amountPaise:4900 },
-    '/billing/orders': { amount: 4900, currency: 'INR' },
+    '/billing/checkout-preview': { mode:'test', startsAt:new Date(), expiresAt:new Date(Date.now()+30*86400000), amountPaise:4900 },
+    '/billing/orders': { mode:'test', key:'rzp_test_fixture', order_id:'order_fixture', amount: 4900, currency: 'INR' },
     '/billing/verify': { state: 'paid' },
   };
   let authRequests = 0, catalogs = 0;
@@ -32,7 +32,7 @@ try {
     if (document || /^\/assets\/[\w.-]+$/.test(path)) {
       const file = document ? '/index.html' : path;
       const contentType = { html:'text/html', css:'text/css', js:'text/javascript', svg:'image/svg+xml' }[file.split('.').pop()];
-      return req.respond({ contentType, body: await readFile('../frontend/dist' + file) });
+      return req.respond({ contentType, body: await readFile((process.env.BILLING_TEST_DIST || '../frontend/dist') + file) });
     }
     if (path.endsWith('/public/products')) catalogs++;
     if (path.endsWith('/auth/me')) authRequests++;
@@ -73,6 +73,15 @@ try {
   await click('renew analytics');
   await wait('Test checkout only');
   await wait('Estimated access');
+  await click('pay ');
+  await wait('Payment confirmed');
+  routes['/billing/checkout-preview'].mode = 'live';
+  Object.assign(routes['/billing/orders'], {mode:'live',key:'rzp_live_fixture'});
+  await page.reload();
+  await wait('events used');
+  await click('renew analytics');
+  await wait('Estimated access');
+  assert.equal(await page.evaluate(()=>document.body.innerText.includes('Test checkout')),false);
   await click('pay ');
   await wait('Payment confirmed');
   await page.goto('http://localhost:5173/pricing');

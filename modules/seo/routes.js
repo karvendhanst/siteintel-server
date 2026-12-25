@@ -1,3 +1,4 @@
+import { grantScope } from '../billing/services/paymentScope.js';
 ﻿import { verifiedDomain, activateTrial, trialStatus } from '../billing/services/trials.js';
 import { byCode, DAY } from '../billing/catalog.config.js';
 import express from 'express';
@@ -127,7 +128,7 @@ export function matchesHost(property, host) {
 async function seoGrant(ownerId, domainId) {
   const now = new Date();
   return mongoose.connection.collection('billing_grants').findOne({
-    ownerId, domainIds: domainId, 'features.seo': true, revokedAt:null,
+    ...grantScope(), ownerId, domainIds: domainId, 'features.seo': true, revokedAt:null,
     startsAt:{$lte:now}, expiresAt:{$gt:now}
   }, {sort:{trial:1}});
 }

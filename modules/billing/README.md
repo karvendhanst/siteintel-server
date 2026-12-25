@@ -14,8 +14,33 @@ Registration, email verification and website ownership verification are separate
 - Configure SMTP_HOST, SMTP_PORT, SMTP_SECURE, SMTP_USER, SMTP_PASS and SMTP_FROM in the backend environment. Gmail on port 587 uses SMTP_SECURE=false with mandatory STARTTLS and an app password. Signup codes expire after ten minutes. Existing unverified accounts can verify from Billing & Usage.
 - ANALYTICS_SERVER_URL must be the public origin serving the tracker and ingestion API.
 - MAX_ACTIVE_AUDITS defaults to 2. LIGHTHOUSE_CONCURRENCY defaults to 1 per audit. Chrome must run as an unprivileged user with sandbox support and restricted network egress.
-- RAZORPAY_MODE must be test for new orders. Set RAZORPAY_CHECKOUT_ENABLED=true and supply RAZORPAY_KEY_ID, RAZORPAY_KEY_SECRET and a distinct RAZORPAY_WEBHOOK_SECRET for sandbox checkout. Live orders remain disabled. Configure the webhook at /v1/billing/webhook. Full refunds revoke the purchase. Partial refunds require manual review.
 - BILLING_RETENTION_ENABLED defaults to false. Enable cleanup after checking backups and email delivery. Expiry checks still apply on requests. The cleanup worker honors a 30-day Analytics grace period and sends an advance deletion warning. Missing delivery or unverified email defers expired-site deletion. Existing rows without expiry metadata need separate review.
+
+## Razorpay one-time payments
+
+Orders snapshot price, currency, website selection and fixed validity. No subscription or automatic charge is created. The catalog still controls which products can be purchased.
+
+| Backend setting | Isolated sandbox | Production |
+| --- | --- | --- |
+| NODE_ENV | development or test | production |
+| RAZORPAY_MODE | test | live |
+| RAZORPAY_KEY_ID | rzp_test_ followed by the key ID suffix | rzp_live_ followed by the key ID suffix |
+| RAZORPAY_KEY_SECRET | matching test API secret | matching live API secret |
+| RAZORPAY_WEBHOOK_SECRET | separate sandbox signing secret | separate live signing secret |
+| RAZORPAY_CHECKOUT_ENABLED | true only when testing checkout | false until rollout checks pass |
+
+Use separate databases, queues, accounts and secrets for each environment. Configure the same mode across API and workers. Store credentials only in backend secret storage. Use strong unique signing secrets without spaces. Never log authentication headers, raw webhooks, secrets or checkout proofs. No Razorpay settings belong in VITE variables. The browser receives only the public key ID and checkout details.
+
+Only literal true enables new orders. An enabled API refuses startup with invalid local settings. Credential authenticity requires Razorpay validation. Set the flag to false to pause new sales while retaining valid credentials to process outstanding callbacks, reconciliation and refunds. Keep the previous webhook secret available securely for outstanding retries when planning rotation. This handler accepts one active secret.
+
+Production excludes test grants. Older purchaseId grants without a mode are treated as sandbox purchases because the previous creator was test-only. Review any imported unmarked purchases before rollout. Trials and grants without purchaseId or mode remain available. No migration runs.
+
+### Deployment checks
+
+1. Set FRONTEND_ORIGINS=https://siteintelapp.vercel.app on https://siteintelapi.duckdns.org. Serve authenticated /v1 requests through a same-origin frontend reverse proxy to https://siteintelapi.duckdns.org/v1 and use VITE_API_BASE_URL=/v1 for login and billing. Direct cross-site fetches omit the current SameSite=Lax cookie. Verify login and authenticated billing history in a real browser.
+2. Configure automatic capture and subscribe to payment.captured, payment.failed, order.paid and refund.processed at https://siteintelapi.duckdns.org/v1/billing/webhook in the live dashboard. Use a separate staging endpoint in test mode. Preserve the exact JSON bytes and X-Razorpay-Signature across the reverse proxy. Confirm HTTPS delivery and retries.
+3. Verify the account and key pair using a read-only provider request. Test signed callbacks, failed payments, duplicate delivery and refunds in staging. The API checks the saved order ID, payment ID, amount in paise, currency and captured state against Razorpay. Full refunds revoke access permanently. Partial refunds leave access intact and set refundReview on the order for manual review.
+4. Verify replica-set transactions and unique providerId/paymentId indexes. Monitor unconfirmed orders, webhook failures, pending captures and refundReview. Investigate an uncertain order before retrying payment. Enable live checkout only after verification.
 
 ## Verification
 

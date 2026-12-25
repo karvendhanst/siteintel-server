@@ -1,3 +1,4 @@
+import { grantScope } from './paymentScope.js';
 import mongoose from 'mongoose';
 import { ApiError } from '../../../common/errors/ApiError.js';
 import { verifiedDomain, activateTrial } from './trials.js';
@@ -22,7 +23,7 @@ export function describeAccess(grant, now) {
 
 export async function getAccess(ownerId, domainId) {
   await verifiedDomain(ownerId, domainId);
-  const rows = await grants().find({ ownerId, domainIds: domainId }).sort({ startsAt: -1 }).toArray();
+  const rows = await grants().find({ ...grantScope(), ownerId, domainIds: domainId }).sort({ startsAt: -1 }).toArray();
   const now = new Date();
   return rows.map(row => describeAccess(row, now));
 }
@@ -45,7 +46,7 @@ export function reservationFilter(ownerId, domainId, meter, amount, pages, now) 
       { $gt: ['$limits.concurrentAudits', { $ifNull: ['$used.concurrentAudits', 0] }] });
   }
   return {
-    ownerId, domainIds: domainId, revokedAt: null, startsAt: { $lte: now },
+    ...grantScope(), ownerId, domainIds: domainId, revokedAt: null, startsAt: { $lte: now },
     $or: [{ expiresAt: null }, { expiresAt: { $gt: now } }],
     ['features.' + meters.get(meter)]: true, $expr: { $and: checks },
   };

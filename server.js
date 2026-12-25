@@ -1,4 +1,5 @@
 import 'dotenv/config';
+import { assertPaymentMode } from './modules/billing/services/razorpay.js';
 import { ensureIndexes, startMaintenance } from './modules/billing/services/maintenance.js';
 import express from 'express';
 import cors from 'cors';
@@ -26,6 +27,7 @@ import { redisClient, subscribeToAnalyticsUpdates } from './config/redis.js';
 import { getPublisherHealth, initializeAnalyticsPublisher, killPublisher } from './config/analyticsQueue.js';
 
 
+if (process.env.RAZORPAY_CHECKOUT_ENABLED === 'true') assertPaymentMode();
 const app = express();
 app.set('trust proxy', process.env.TRUST_PROXY === 'true' ? 1 : false);
 const httpServer = createServer(app);

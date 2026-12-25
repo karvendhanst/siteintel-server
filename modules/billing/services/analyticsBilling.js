@@ -1,3 +1,4 @@
+import { grantScope } from './paymentScope.js';
 ﻿import mongoose from 'mongoose';
 import { ApiError } from '../../../common/errors/ApiError.js';
 import Domain from '../../../models/analytics/AnalyticsDomain.model.js';
@@ -23,7 +24,7 @@ export async function analyticsPolicy(domainId, ownerId, session) {
   ownerId = domain.ownerId;
   const now = new Date();
   const rows = await grants().find({
-    ownerId: String(ownerId), domainIds: domainId, 'features.analytics': true, revokedAt: null,
+    ...grantScope(), ownerId: String(ownerId), domainIds: domainId, 'features.analytics': true, revokedAt: null,
     startsAt: { $lte: now }, $or: [{ expiresAt: null }, { expiresAt: { $gt: now } }],
   }, { session, projection: { features: 1, limits: 1, startsAt: 1, expiresAt: 1 } }).toArray();
   return { ...retentionPolicy(rows, now), ownerId: String(ownerId) };

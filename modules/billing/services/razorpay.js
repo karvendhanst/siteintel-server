@@ -2,21 +2,21 @@ import { createHmac, timingSafeEqual } from 'node:crypto';
 import { ApiError } from '../../../common/errors/ApiError.js';
 
 export function assertPaymentMode(env = process.env) {
-  const mode = env.RAZORPAY_MODE;
-  if (mode && (!['test', 'live'].includes(mode) ||
-      !env.RAZORPAY_KEY_ID?.startsWith('rzp_' + mode + '_') ||
-      (mode === 'test' && env.NODE_ENV === 'production'))) {
-    throw ApiError.serviceUnavailable('Razorpay mode and environment do not match.');
+  const { RAZORPAY_MODE: mode, RAZORPAY_KEY_ID: key, RAZORPAY_KEY_SECRET: api,
+    RAZORPAY_WEBHOOK_SECRET: hook, RAZORPAY_CHECKOUT_ENABLED: enabled } = env;
+  const validSecret = value => typeof value === 'string' && /^[!-~]+$/.test(value);
+  if (!['test', 'live'].includes(mode) || (mode === 'test' && env.NODE_ENV === 'production') ||
+      typeof key !== 'string' || !/^rzp_(test|live)_[a-zA-Z0-9]+$/.test(key) ||
+      !key.startsWith('rzp_' + mode + '_') || !validSecret(api) || !validSecret(hook) ||
+      new Set([key, api, hook]).size !== 3 || ![undefined, 'true', 'false'].includes(enabled)) {
+    throw ApiError.serviceUnavailable('Invalid payment configuration.');
   }
+  return mode;
 }
 
-export function checkoutEnabled() {
-  try { assertPaymentMode(); } catch { return false; }
-  const env = process.env;
-  if (env.RAZORPAY_MODE !== 'test' || !env.RAZORPAY_KEY_ID?.startsWith('rzp_test_')) return false;
-  return Boolean(env.RAZORPAY_CHECKOUT_ENABLED === 'true' && env.RAZORPAY_KEY_ID &&
-    env.RAZORPAY_KEY_SECRET && env.RAZORPAY_WEBHOOK_SECRET &&
-    env.RAZORPAY_KEY_SECRET !== env.RAZORPAY_WEBHOOK_SECRET);
+export function checkoutEnabled(env = process.env) {
+  if (env.RAZORPAY_CHECKOUT_ENABLED !== 'true') return false;
+  try { assertPaymentMode(env); return true; } catch { return false; }
 }
 
 export function authenticateSignature(payload, signature, secret) {
@@ -30,7 +30,7 @@ export function authenticateSignature(payload, signature, secret) {
 export async function razorpay(path, body) {
   assertPaymentMode();
   const { RAZORPAY_KEY_ID: key, RAZORPAY_KEY_SECRET: secret } = process.env;
-  if (!key || !secret) throw ApiError.serviceUnavailable('Payment service unavailable.');
+  if (body && !checkoutEnabled()) throw ApiError.serviceUnavailable('Payment service unavailable.');
   try {
     const response = await fetch('https://api.razorpay.com/v1/' + path, {
       method: body ? 'POST' : 'GET',

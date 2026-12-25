@@ -1,14 +1,17 @@
 ﻿import test from 'node:test';
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
+import { verifyCheckout, processWebhook } from './services/payment.service.js';
+import { products } from './catalog.config.js';
+import { randomUUID, createHmac } from 'node:crypto';
 import mongoose from 'mongoose';
 import Domain from '../../models/analytics/AnalyticsDomain.model.js';
+import { grantScope } from './services/paymentScope.js';
 import { reserveUsage, settleUsage } from './services/access.service.js';
 import { recordAnalytics } from './services/analyticsBilling.js';
 
 // Opt in only with an isolated test replica set. Never use application credentials.
 const uri = process.env.BILLING_TEST_URI;
-test('replica set serializes the final unit, restores it once and rolls back analytics', { skip: !uri }, async () => {
+test('replica set serializes the final unit, restores it once and rolls back analytics', { skip: !uri }, async t => {
   const url = new URL(uri);
   assert.equal(url.protocol, 'mongodb:');
   assert.equal(url.hostname, '127.0.0.1');
@@ -29,6 +32,14 @@ test('replica set serializes the final unit, restores it once and rolls back ana
       features: { siteAudit: true, analytics: true }, used: {},
       limits: { auditRuns: 1, concurrentAudits: 1, pagesPerAudit: 5, analyticsEvents: 0, retentionDays: 1 },
     });
+    const scopes = db.collection('billing_grants');
+    const fixtures = [{paymentMode:'live'}, {paymentMode:'test'}, {}].map((fields,i)=>({
+      ...fields, purchaseId:String(i), _id:'order'+i
+    }));
+    await scopes.insertMany(fixtures);
+    const ids = env => scopes.distinct('_id',grantScope(env));
+    assert.deepEqual((await ids({NODE_ENV:'production',RAZORPAY_MODE:'test'})).sort(),['fixture','order0']);
+    assert.deepEqual((await ids({RAZORPAY_MODE:'test'})).sort(),['fixture','order1','order2']);
     const attempts = await Promise.allSettled(['a','b'].map(operationId => reserveUsage({
       ownerId, domainId, operationId, meter: 'auditRuns', pages: 5,
     })));
@@ -48,6 +59,33 @@ test('replica set serializes the final unit, restores it once and rolls back ana
       return { inserted: true };
     }), { statusCode: 402 });
     assert.equal(await Source.countDocuments(), 0);
+
+    await t.test('concurrent live-mode callback and webhooks activate exactly once', async t => {
+      const env = { NODE_ENV:'production', RAZORPAY_MODE:'live', RAZORPAY_CHECKOUT_ENABLED:'false',
+        RAZORPAY_KEY_ID:'rzp_live_fixture', RAZORPAY_KEY_SECRET:'fixture-api-secret',
+        RAZORPAY_WEBHOOK_SECRET:'fixture-hook-secret' };
+      for (const [name,value] of Object.entries(env)) {
+        const previous = process.env[name];
+        t.after(()=>{ if (previous === undefined) delete process.env[name]; else process.env[name]=previous; });
+        process.env[name] = value;
+      }
+      const product = products[0];
+      const payment = {id:'pay_fixture',order_id:'order_fixture',amount:product.amountPaise,
+        currency:product.currency,status:'captured',captured:true,amount_refunded:0};
+      t.mock.method(globalThis,'fetch',async () => Response.json(payment));
+      await db.collection('users').insertOne({_id:new mongoose.Types.ObjectId(ownerId)});
+      await db.collection('billing_orders').insertOne({_id:'race',providerId:payment.order_id,
+        ownerId,domainIds:[domainId],paymentMode:'live',key:env.RAZORPAY_KEY_ID,product,state:'ready'});
+      const sign = (body,secret)=>createHmac('sha256',secret).update(body).digest('hex');
+      const body = Buffer.from(JSON.stringify({event:'payment.captured',payload:{payment:{entity:payment}}}));
+      const hook = ()=>processWebhook(body,sign(body,env.RAZORPAY_WEBHOOK_SECRET));
+      await Promise.all([hook(),hook(),verifyCheckout(ownerId,{
+        razorpay_order_id:payment.order_id,razorpay_payment_id:payment.id,
+        razorpay_signature:sign(payment.order_id+'|'+payment.id,env.RAZORPAY_KEY_SECRET)
+      })]);
+      assert.equal(await grants.countDocuments({purchaseId:'race',paymentMode:'live'}),1);
+      assert.equal((await db.collection('users').findOne({_id:new mongoose.Types.ObjectId(ownerId)})).billingRevision,1);
+    });
   } finally {
     await mongoose.disconnect();
   }

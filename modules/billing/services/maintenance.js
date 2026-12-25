@@ -1,3 +1,4 @@
+import { grantScope } from './paymentScope.js';
 import mongoose from 'mongoose';
 import { recoverViews } from './outbox.js';
 import { reconcilePending } from './payment.service.js';
@@ -44,7 +45,7 @@ async function notify(grant,domainId,kind,text) {
 }
 
 async function maintainSite(ownerId,domainId,now,cleanup) {
-  const rows = await db('billing_grants').find({ownerId,domainIds:domainId,'features.analytics':true,
+  const rows = await db('billing_grants').find({...grantScope(),ownerId,domainIds:domainId,'features.analytics':true,
     startsAt:{$lte:now},revokedAt:null}).sort({expiresAt:-1}).toArray();
   if (!rows.length) return;
   const active = rows.filter(row=>!row.expiresAt || row.expiresAt>now);
@@ -87,7 +88,7 @@ export async function maintainReports() {
   }
   if (!cleanup && !mailConfigured()) return;
   const sites = db('billing_grants').aggregate([
-    {$match:{'features.analytics':true,revokedAt:null}},{$unwind:'$domainIds'},
+    {$match:{...grantScope(),'features.analytics':true,revokedAt:null}},{$unwind:'$domainIds'},
     {$group:{_id:{ownerId:'$ownerId',domainId:'$domainIds'}}}
   ]);
   for await (const {_id} of sites) {

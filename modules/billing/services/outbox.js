@@ -1,3 +1,4 @@
+import { grantScope } from './paymentScope.js';
 import mongoose from 'mongoose';
 import { publishToAnalyticsQueue } from '../../../config/analyticsQueue.js';
 import { analyticsPolicy, debit } from './analyticsBilling.js';
@@ -47,7 +48,7 @@ export async function deliverView(id, process) {
     const active = await jobs().updateOne({_id:id,nextAt:{$exists:true}},
       {$set:{completedAt:new Date()},$unset:{payload:1,nextAt:1}},{session});
     if (!active.modifiedCount) return;
-    const grant = await grants().findOne({_id:job.grantId,revokedAt:null},{session});
+    const grant = await grants().findOne({...grantScope(), _id:job.grantId,revokedAt:null},{session});
     if (!grant) throw new ApiError(402,'MODULE_ACCESS_REQUIRED');
     const result = await persist(job.expiresAt);
     if (!result.inserted) await release(job,session);
