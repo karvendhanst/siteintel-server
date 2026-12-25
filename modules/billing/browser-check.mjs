@@ -25,21 +25,31 @@ try {
     '/billing/orders': { mode:'test', key:'rzp_test_fixture', order_id:'order_fixture', amount: 4900, currency: 'INR' },
     '/billing/verify': { state: 'paid' },
   };
-  let authRequests = 0, catalogs = 0;
+  const appOrigin = 'https://siteintelapp.vercel.app';
+  let authenticated = false;
+  let checkedDomains = false;
   page.on('request', async req => {
     const path = new URL(req.url()).pathname;
-    const document = ['/seo-reports','/register','/websites','/overview','/billing', '/pricing', '/demo', '/analytics', '/audit'].includes(path);
+    const document = ['/login','/seo-reports','/register','/websites','/overview','/billing', '/pricing', '/demo', '/analytics', '/audit'].includes(path);
     if (document || /^\/assets\/[\w.-]+$/.test(path)) {
       const file = document ? '/index.html' : path;
       const contentType = { html:'text/html', css:'text/css', js:'text/javascript', svg:'image/svg+xml' }[file.split('.').pop()];
       return req.respond({ contentType, body: await readFile((process.env.BILLING_TEST_DIST || '../frontend/dist') + file) });
     }
-    if (path.endsWith('/public/products')) catalogs++;
-    if (path.endsWith('/auth/me')) authRequests++;
+    if (path.startsWith('/v1/') || path.startsWith('/api/site-audit')) {
+      if (new URL(req.url()).origin !== appOrigin) errors.push('Cross-site request to ' + path);
+      if (authenticated && path === '/v1/analytics/domains/') {
+        const cookies = await page.cookies(req.url());
+        checkedDomains = cookies.some(c=>c.name === 'wa_session_token' && c.httpOnly && c.secure && c.sameSite === 'Lax');
+      }
+    }
     if (path.endsWith('/site-audit/audits')) return req.respond({ contentType: 'application/json', body: '[]' });
     const key = Object.keys(routes).find(k => path.endsWith(k));
+    const signedIn = key === '/auth/register' || key === '/auth/login';
+    if (signedIn) authenticated = true;
     if (key) return req.respond({ contentType: 'application/json', headers: {
-      'access-control-allow-origin':'http://localhost:5173', 'access-control-allow-credentials':'true',
+      ...(signedIn && {'set-cookie':'wa_session_token=fixture; Path=/; HttpOnly; Secure; SameSite=Lax'}),
+      'access-control-allow-origin':'https://siteintelapp.vercel.app', 'access-control-allow-credentials':'true',
       'access-control-allow-headers':'content-type',
     }, body: JSON.stringify(key.startsWith('/seo/') ? routes[key] : { success: true, enforceAnalytics: true, enforceLighthouse: true, enforceAudits: true, data: routes[key] }) });
     return req.abort();
@@ -49,7 +59,7 @@ try {
       constructor(config) { this.open = () => config.handler({ razorpay_payment_id: 'pay_test' }); }
     };
   });
-  await page.goto('http://localhost:5173/billing');
+  await page.goto('https://siteintelapp.vercel.app/billing');
   page.on('pageerror',e=>console.error(e.message));
   const wait = text => page.waitForFunction(s => document.body.innerText.includes(s), { timeout: 5000 }, text);
   const checkHeader = async title => {
@@ -84,7 +94,7 @@ try {
   assert.equal(await page.evaluate(()=>document.body.innerText.includes('Test checkout')),false);
   await click('pay ');
   await wait('Payment confirmed');
-  await page.goto('http://localhost:5173/pricing');
+  await page.goto('https://siteintelapp.vercel.app/pricing');
   await wait('All Access');
   await wait('Coming Soon');
   assert.doesNotMatch(await page.evaluate(()=>document.body.innerText),/Starter Pass|Agency Pass/);
@@ -92,7 +102,17 @@ try {
   routes['/auth/register/code']={sent:true,retryAfter:60};
   routes['/auth/register']={user:{name:'New user',email:'new@example.test'}};
   routes['/analytics/domains/']=[];
-  await page.goto('http://localhost:5173/register');
+  routes['/auth/login']=routes['/auth/register'];
+  await page.goto(appOrigin+'/login');
+  await wait('Sign in to SiteIntel');
+  await page.type('input[type=email]','new@example.test');
+  await page.type('input[type=password]','fixture-only');
+  await page.click('button[type=submit]');
+  await wait('Connect your first website');
+  assert.ok(checkedDomains, 'Login must establish a session before loading domains');
+  await page.deleteCookie({name:'wa_session_token',url:appOrigin});
+  authenticated = checkedDomains = false;
+  await page.goto(appOrigin+'/register');
   await wait('Create your account');
   const checkAuthSize = async () => {
     await page.evaluate(()=>document.fonts.ready);
@@ -148,6 +168,7 @@ try {
   await page.waitForSelector('button[type=submit]:enabled');
   await page.click('button[type=submit]');
   await wait('Connect your first website');
+  assert.ok(checkedDomains, 'Expected a secure session for the domains request');
   await checkHeader('Overview');
   assert.ok(await page.$('main svg image[href*="siteintel-mark"]'));
   if (process.env.SETUP_PREVIEW) {
@@ -163,15 +184,15 @@ try {
   await checkHeader('Domain Registration');
   routes['/auth/me']=routes['/auth/register'];
   routes['/billing/payments']={payments:[]};
-  await page.goto('http://localhost:5173/billing');
+  await page.goto('https://siteintelapp.vercel.app/billing');
   await wait('Manage access by website');
   // Exercise each setup illustration.
   for (const [path,label] of [['analytics','See how visitors find you'],['audit','Check your website health'],['seo-reports','Explore search performance']]) {
-    await page.goto('http://localhost:5173/'+path);
+    await page.goto('https://siteintelapp.vercel.app/'+path);
     await wait(label);
     await checkHeader({analytics:'Analytics',audit:'Site Audit','seo-reports':'SEO Reports'}[path]);
   }
-  await page.goto('http://localhost:5173/billing');
+  await page.goto('https://siteintelapp.vercel.app/billing');
   routes['/analytics/domains/']=[site];
   routes['/analytics/domains/test/access']=[];
   routes['/billing/trials'].emailVerified=false;
@@ -179,7 +200,7 @@ try {
   await wait('Verify your email to start free trials');
   assert.ok(await page.evaluate(()=>[...document.querySelectorAll('button')].some(b=>/72-hour/i.test(b.innerText) && b.disabled)));
   routes['/seo/connection']={connected:false};
-  await page.goto('http://localhost:5173/seo-reports');
+  await page.goto('https://siteintelapp.vercel.app/seo-reports');
   await wait('Connect Google Search Console');
   await checkHeader('SEO Reports');
   routes['/seo/connection']={connected:true};
