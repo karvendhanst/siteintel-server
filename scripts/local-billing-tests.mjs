@@ -31,7 +31,7 @@ try {
   }
   for(const name of ['usage','new-user']) {
     const child=spawn(process.execPath,['--test','--test-isolation=none','modules/billing/'+name+'.integration.test.js'],
-      {windowsHide:true,stdio:'inherit',env:{...process.env,BILLING_TEST_URI:uri,VALKEY_URL:'redis://127.0.0.1:1'}});
+      {windowsHide:true,stdio:'inherit',env:{...process.env,BILLING_TEST_URI:uri,RABBITMQ_URL:'amqp://127.0.0.1:1',VALKEY_URL:'redis://127.0.0.1:1'}});
     if ((await once(child,'exit'))[0]!==0) process.exitCode=1;
   }
 } finally {

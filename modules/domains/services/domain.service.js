@@ -60,7 +60,7 @@ export const buildTrackingScript = (domain) => {
     domainId: domain.domainId,
     verificationStatus: domain.verificationStatus,
     isVerified: domain.verificationStatus === 'verified',
-    trackingScript: `<script defer src="${analyticsBaseUrl}/v1/analytics/custom-tracker.js?v=3"
+    trackingScript: `<script defer src="${analyticsBaseUrl}/v1/analytics/custom-tracker.js?v=4"
   data-site="${domain.domainId}"
   data-key="${domain.trackingKey || ''}"></script>`,
   };

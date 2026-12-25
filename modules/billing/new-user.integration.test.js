@@ -1,3 +1,7 @@
+import amqp from 'amqplib';
+import { EventEmitter } from 'node:events';
+import { deliverView } from './services/outbox.js';
+import { processPageView } from '../../worker/functions/pageView.processor.js';
 import nodemailer from 'nodemailer';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -120,6 +124,25 @@ test('fresh signup, website, independent trials, audit recovery and account isol
   await call('/tracking/event/events/'+domainId,event,201);
   await call('/tracking/event/events/'+domainId,event,201);
   assert.equal((await access())[0].remaining.analyticsEvents,2499);
+  await t.test('ingest publishes a page view and worker persists it exactly once', async t=>{
+    const sent = [];
+    const channel = Object.assign(new EventEmitter(), {
+      assertQueue:async()=>{}, waitForConfirms:async()=>{},
+      sendToQueue(queue,body){ sent.push({queue,...JSON.parse(body)}); return true; }
+    });
+    t.mock.method(amqp,'connect',async()=>Object.assign(new EventEmitter(),{createConfirmChannel:async()=>channel}));
+    const view = {trackingKey:site.trackingKey,visitorId:event.visitorId,sessionId:event.sessionId,
+      pageViewId:randomUUID(),pageUrl:'https://example.test/page',pageTitle:'Example',
+      entryTime:Date.now()-5000,exitTime:Date.now(),timeOnPage:5,clicks:1,maxScroll:20};
+    await call('/tracking/ingest/'+domainId,view,202);
+    assert.equal(sent.length,1);
+    assert.equal(sent[0].queue,'analytics_page_view_queue');
+    await deliverView(sent[0].outboxId,processPageView);
+    await deliverView(sent[0].outboxId,processPageView);
+    const rows = mongoose.connection.collection('analytics_pagevisits');
+    assert.equal(await rows.countDocuments({domainId,pageViewId:view.pageViewId}),1);
+    assert.equal((await access())[0].remaining.analyticsEvents,2498);
+  });
   const second=await call('/websites',{...body,domainUrl:'other.test'},201);
   const other=await mongoose.connection.collection('analytics_domains').findOne({domainId:second.domainId});
   dns.resolveTxt.mock.mockImplementation(async()=>[[other.verificationToken]]);

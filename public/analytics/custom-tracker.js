@@ -33,7 +33,15 @@
     fetch(serverUrl + '/v1/analytics/setup/' + domainId, {
       method: 'POST', credentials: 'omit', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ trackingKey: trackingKey, nonce: setup[1] })
-    }).catch(function () {});
+    }).then(function (response) {
+      if (!response.ok) {
+        console.warn('[SiteIntel] Analytics setup rejected', response.status);
+        return;
+      }
+      console.info('[SiteIntel] Analytics setup confirmed. Open a regular page to test tracking.');
+    }).catch(function () {
+      console.warn('[SiteIntel] Analytics setup failed. Check the collector URL and network permissions.');
+    });
     return;
   }
   window.__SITEINTEL_TRACKER_INITIALIZED__ = true;
@@ -50,15 +58,46 @@
     disableTrackApi();
     return;
   }
+  var consentKey = 'analytics_consent_' + domainId;
   if (
     consentMode === 'required' &&
-    localStorage.getItem('analytics_consent_' + domainId) !== 'granted'
+    localStorage.getItem(consentKey) !== 'granted'
   ) {
     disableTrackApi();
-    window.SiteIntel.grantConsent = function () {
-      localStorage.setItem('analytics_consent_' + domainId, 'granted');
-      window.location.reload();
-    };
+    var panel;
+    function chooseConsent(granted) {
+      if (panel) panel.remove();
+      localStorage.setItem(consentKey, granted ? 'granted' : 'denied');
+      if (granted) window.location.reload();
+    }
+    window.SiteIntel.grantConsent = function () { chooseConsent(true); };
+    window.SiteIntel.denyConsent = function () { chooseConsent(false); };
+    if (compact && scriptTag.getAttribute('data-consent-ui') !== 'external' &&
+        localStorage.getItem(consentKey) !== 'denied') {
+      function showConsent() {
+        if (localStorage.getItem(consentKey) || localStorage.getItem(optOutStorageKey) === '1') return;
+        panel = document.createElement('aside');
+        panel.setAttribute('aria-label', 'Website analytics preferences');
+        panel.style.cssText = 'position:fixed;bottom:16px;left:16px;z-index:2147483647;' +
+          'box-sizing:border-box;width:min(360px,calc(100% - 32px));padding:16px;border-radius:8px;' +
+          'background:#fff;color:#152440;font:14px/1.5 system-ui,sans-serif;box-shadow:0 4px 28px #10204330';
+        var message = document.createElement('div');
+        message.textContent = 'Allow SiteIntel analytics? This site uses browser storage to measure visits, traffic sources and interactions. Allowing reloads this page.';
+        panel.appendChild(message);
+        ['Decline', 'Allow analytics'].forEach(function (label, index) {
+          var button = document.createElement('button');
+          button.type = 'button';
+          button.textContent = label;
+          button.style.cssText = 'font:inherit;color:#254ba0;background:#eef3ff;border:0;' +
+            'border-radius:4px;padding:8px 12px;margin:12px 8px 0 0;cursor:pointer';
+          button.addEventListener('click', index ? window.SiteIntel.grantConsent : window.SiteIntel.denyConsent);
+          panel.appendChild(button);
+        });
+        document.body.appendChild(panel);
+      }
+      if (document.body) showConsent();
+      else document.addEventListener('DOMContentLoaded', showConsent, { once:true });
+    }
     return;
   }
   window.SiteIntel = window.SiteIntel || {};

@@ -20,10 +20,20 @@ for (const compact of [true, false]) test((compact ? 'Compact' : 'Legacy') + ' t
     'data-tracker-consent': 'required',
   };
   function load() {
+    const panels = [];
+    function element() {
+      return {
+        children:[], style:{}, setAttribute(){},
+        appendChild(child){ this.children.push(child); },
+        addEventListener(name,fn){ this[name]=fn; },
+        remove(){ panels.splice(panels.indexOf(this),1); },
+      };
+    }
     const callbacks = {};
     const page = {
       location: Object.assign(new URL('https://site.example/'), { reload() {} }),
       document: {
+        body:{ appendChild(panel){ panels.push(panel); } }, createElement:element,
         currentScript: { src: 'https://collector.example/v1/analytics/custom-tracker.js?v=2', getAttribute: key => attrs[key] },
         visibilityState: 'visible', title: 'Test', referrer: '', addEventListener() {},
       },
@@ -38,9 +48,22 @@ for (const compact of [true, false]) test((compact ? 'Compact' : 'Legacy') + ' t
     };
     page.window = page;
     runInNewContext(source, page);
-    return { page, callbacks };
+    return { page, callbacks, panels };
   }
-  load().page.SiteIntel.grantConsent();
+  if (compact) {
+    attrs['data-consent-ui']='external';
+    assert.equal(load().panels.length,0);
+    delete attrs['data-consent-ui'];
+    const denied = load();
+    assert.equal(denied.panels.length,1);
+    denied.panels[0].children[1].click();
+    assert.equal(denied.panels.length,0);
+    assert.equal(load().panels.length,0);
+    assert.equal(requests.length,0);
+    assert.equal(values.has('analytics_vid_example'),false);
+    values.clear();
+    load().panels[0].children[2].click();
+  } else load().page.SiteIntel.grantConsent();
   assert.equal(requests.length, 0);
   const { page, callbacks } = load();
   page.document.visibilityState = 'hidden';
