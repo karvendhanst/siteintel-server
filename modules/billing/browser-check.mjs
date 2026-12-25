@@ -17,7 +17,7 @@ try {
   const routes = {
     '/billing/trials':{emailVerified:true,used:[],websiteLimit:10},
     '/auth/me': { user: { email: 'test@example.test' } },
-    '/analytics/domains/': [site],
+    '/analytics/domains': [site],
     '/analytics/domains/test/access': [{ ...product, trial:false, startsAt:new Date(), expiresAt:new Date(Date.now()+86400000), active: true, auditSlots: 1, remaining: { auditRuns: 3, lighthouseRuns: 2, analyticsPageviews: 9000, analyticsEvents: 8000 } }],
     '/public/products': products.map(p=>({...p,checkoutEnabled:p.available})),
     '/billing/payments': { payments: [{ product, paymentId: 'pay_test', state: 'paid', paidAt: new Date() }] },
@@ -38,7 +38,7 @@ try {
     }
     if (path.startsWith('/v1/') || path.startsWith('/api/site-audit')) {
       if (new URL(req.url()).origin !== appOrigin) errors.push('Cross-site request to ' + path);
-      if (authenticated && path === '/v1/analytics/domains/') {
+      if (authenticated && path === '/v1/analytics/domains') {
         const cookies = await page.cookies(req.url());
         checkedDomains = cookies.some(c=>c.name === 'wa_session_token' && c.httpOnly && c.secure && c.sameSite === 'Lax');
       }
@@ -101,7 +101,7 @@ try {
   routes['/auth/me']={user:null};
   routes['/auth/register/code']={sent:true,retryAfter:60};
   routes['/auth/register']={user:{name:'New user',email:'new@example.test'}};
-  routes['/analytics/domains/']=[];
+  routes['/analytics/domains']=[];
   routes['/auth/login']=routes['/auth/register'];
   await page.goto(appOrigin+'/login');
   await wait('Sign in to SiteIntel');
@@ -193,7 +193,7 @@ try {
     await checkHeader({analytics:'Analytics',audit:'Site Audit','seo-reports':'SEO Reports'}[path]);
   }
   await page.goto('https://siteintelapp.vercel.app/billing');
-  routes['/analytics/domains/']=[site];
+  routes['/analytics/domains']=[site];
   routes['/analytics/domains/test/access']=[];
   routes['/billing/trials'].emailVerified=false;
   await page.reload();
