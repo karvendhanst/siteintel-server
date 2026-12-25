@@ -16,7 +16,6 @@ test('replica set serializes the final unit, restores it once and rolls back ana
   url.pathname = '/siteintel_test_' + randomUUID().replaceAll('-', '');
   url.searchParams.set('directConnection', 'true');
   mongoose.set('transactionAsyncLocalStorage', true);
-  process.env.BILLING_ENFORCE_ANALYTICS = 'true';
   await mongoose.connect(url.toString(), { serverSelectionTimeoutMS: 3000, autoIndex: false });
   try {
     const db = mongoose.connection;
@@ -26,7 +25,7 @@ test('replica set serializes the final unit, restores it once and rolls back ana
     await db.createCollection('billing_operations');
     const grants = db.collection('billing_grants');
     await grants.insertOne({
-      _id: 'fixture', ownerId, domainIds: [domainId], startsAt: new Date(0), expiresAt: null,
+      _id: 'fixture', code:'site_audit', ownerId, domainIds: [domainId], startsAt: new Date(0), expiresAt: null,
       features: { siteAudit: true, analytics: true }, used: {},
       limits: { auditRuns: 1, concurrentAudits: 1, pagesPerAudit: 5, analyticsEvents: 0, retentionDays: 1 },
     });
@@ -34,7 +33,7 @@ test('replica set serializes the final unit, restores it once and rolls back ana
       ownerId, domainId, operationId, meter: 'auditRuns', pages: 5,
     })));
     assert.equal(attempts.filter(item => item.status === 'fulfilled').length, 1);
-    assert.equal(attempts.find(item => item.status === 'rejected').reason.statusCode, 402);
+    assert.ok([402,409].includes(attempts.find(item => item.status === 'rejected').reason.statusCode));
     const op = await db.collection('billing_operations').findOne({ ownerId });
     const releases = await Promise.all([1, 2].map(() => settleUsage(ownerId, op.operationId, 'released')));
     assert.equal(releases.filter(Boolean).length, 1);

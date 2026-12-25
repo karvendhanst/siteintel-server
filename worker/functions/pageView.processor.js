@@ -36,7 +36,7 @@ const upsertedEventsOf = (events, result) => {
     .filter(Boolean);
 };
 
-export const processPageView = async (data) => {
+export const processPageView = async (data, settle) => {
   const now = new Date();
 
   const cleanIp = String(data.ipAddress || '')
@@ -57,6 +57,7 @@ export const processPageView = async (data) => {
     }
   }
   geo ||= await resolveGeoLocation(null);
+  if (settle) return settle(expiresAt => persistPageView(data,geo,now,expiresAt));
   return recordAnalytics(data.domainId, 'analyticsPageviews', data.entryTime ?? now,
     expiresAt => persistPageView(data, geo, now, expiresAt));
 };

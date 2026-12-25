@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
-import { startTrial } from '../../billing/services/access.service.js';
+import mongoose from 'mongoose';
+import { websiteLimit } from '../../billing/catalog.config.js';
 import { ApiError } from '../../../common/errors/ApiError.js';
 import { redisClient } from '../../../config/redis.js';
 import { getAuthenticatedOwnerId } from '../../analytics-core/ownership.js';
@@ -52,14 +53,14 @@ const serializeDomain = (domain, { includeVerification = false } = {}) => {
 
 export const buildTrackingScript = (domain) => {
   const analyticsBaseUrl = (
-    process.env.ANALYTICS_SERVER_URL || 'http://localhost:5001'
+    process.env.ANALYTICS_SERVER_URL || 'http://localhost:' + (process.env.PORT || 5000)
   ).replace(/\/$/, '');
 
   return {
     domainId: domain.domainId,
     verificationStatus: domain.verificationStatus,
     isVerified: domain.verificationStatus === 'verified',
-    trackingScript: `<script defer src="${analyticsBaseUrl}/v1/analytics/custom-tracker.js?v=2"
+    trackingScript: `<script defer src="${analyticsBaseUrl}/v1/analytics/custom-tracker.js?v=3"
   data-site="${domain.domainId}"
   data-key="${domain.trackingKey || ''}"></script>`,
   };
@@ -77,29 +78,36 @@ export class DomainService {
     const createdBy = req.user?.userId || req.user?._id;
     const { host, domain_url } = normalizeDomainInput(body.domainUrl);
 
-    const existing = await DomainRepository.findByOwnerAndHost(ownerId, host);
-    if (existing) {
-      throw ApiError.conflict(`Domain "${host}" is already registered in your account.`);
-    }
+    return mongoose.connection.transaction(async session => {
+      await mongoose.connection.collection('users').updateOne({ _id: new mongoose.Types.ObjectId(ownerId) },
+        { $inc: { registryRevision: 1 } }, { session });
+      if ((await DomainRepository.listByOwner(ownerId)).length >= websiteLimit) {
+        throw new ApiError(409, 'DOMAIN_LIMIT_REACHED');
+      }
+      const existing = await DomainRepository.findByOwnerAndHost(ownerId, host);
+      if (existing) {
+        throw ApiError.conflict(`Domain "${host}" is already registered in your account.`);
+      }
 
-    const domain = await DomainRepository.create({
-      domainName: body.domainName,
-      domain_url,
-      host,
-      domainId: newDomainId(),
-      trackingKey: newTrackingKey(),
-      verificationToken: newVerificationToken(),
-      verificationStatus: 'pending',
-      verificationMethod: body.verificationMethod || 'dns_txt',
-      ownerId,
-      createdBy,
-      isActive: true,
-      isEcommerce: Boolean(body.isEcommerce),
-      isGeneral: body.isGeneral ?? true,
-      allowedOrigins: body.allowedOrigins || [],
+      const domain = await DomainRepository.create({
+        domainName: body.domainName,
+        domain_url,
+        host,
+        domainId: newDomainId(),
+        trackingKey: newTrackingKey(),
+        verificationToken: newVerificationToken(),
+        verificationStatus: 'pending',
+        verificationMethod: body.verificationMethod || 'dns_txt',
+        ownerId,
+        createdBy,
+        isActive: true,
+        isEcommerce: Boolean(body.isEcommerce),
+        isGeneral: body.isGeneral ?? true,
+        allowedOrigins: body.allowedOrigins || [],
+      });
+
+      return serializeDomain(domain, { includeVerification: true });
     });
-
-    return serializeDomain(domain, { includeVerification: true });
   }
 
   static async getById(req, domainId) {
@@ -121,6 +129,16 @@ export class DomainService {
 
   static async remove(req, domainId) {
     const ownerId = String(getAuthenticatedOwnerId(req));
+    const now = new Date();
+    const paid = await mongoose.connection.collection('billing_grants').findOne({
+      ownerId,domainIds:domainId,trial:{$ne:true},revokedAt:null,
+      $or:[{expiresAt:{$gt:now}},{expiresAt:null,$expr:{$or:[
+        {$gt:['$limits.auditRuns',{$ifNull:['$used.auditRuns',0]}]},
+        {$and:[{$eq:['$code','LIGHTHOUSE_SINGLE']},{$gt:['$limits.lighthouseRuns',{$ifNull:['$used.lighthouseRuns',0]}]}]},
+        {$gt:['$used.concurrentAudits',0]}
+      ]}}]
+    });
+    if (paid) throw ApiError.conflict('This website still has purchased access or credits.');
     const deleted = await DomainRepository.deleteByDomainId(domainId, ownerId);
     if (!deleted) throw ApiError.notFound('Domain not found');
     await invalidateDomainCache(domainId);
@@ -152,20 +170,9 @@ export class DomainService {
 
     if (!updated) throw ApiError.notFound('Domain not found');
     await invalidateDomainCache(domainId);
-    let trialSetupFailed = false;
-    if (result.verified && updated.isActive) {
-      try {
-        await startTrial(updated);
-      } catch (error) {
-        trialSetupFailed = true;
-        console.error('[billing] Trial setup failed', domainId, error.name, error.code);
-      }
-    }
-
     return {
       domain: serializeDomain(updated, { includeVerification: true }),
       verified: result.verified,
-      ...(trialSetupFailed && { trialSetupFailed }),
       method,
       detail: result.detail || null,
       error: result.error || null,

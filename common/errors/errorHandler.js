@@ -13,6 +13,7 @@ export const errorHandler = (err, req, res, next) => {
     statusCode: error.statusCode,
     message: error.message,
     success: false,
+    ...(/^[A-Z]+(?:_[A-Z]+)+$/.test(error.message) && {code:error.message}),
     errors: error.errors,
     ...(process.env.NODE_ENV === 'development' && { stack: error.stack }),
   };

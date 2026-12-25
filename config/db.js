@@ -1,7 +1,7 @@
 import mongoose from 'mongoose';
 
 export const connectDB = async () => {
-  if (process.env.BILLING_ENFORCE_ANALYTICS === 'true') mongoose.set('transactionAsyncLocalStorage', true);
+  mongoose.set('transactionAsyncLocalStorage', true);
   const uri = process.env.MONGO_URL || process.env.MONGODB_URL || process.env.MONGODB_URI;
 
   if (!uri) {

@@ -47,9 +47,9 @@ router.get('/:domainId', getDomain);
 router.get('/:domainId/access', async (req, res, next) => {
   try {
     const data = await getAccess(String(getAuthenticatedOwnerId(req)), req.params.domainId);
-    res.set('Cache-Control', 'private, no-store').json({ success: true, data, enforceAudits: process.env.BILLING_ENFORCE_AUDITS === 'true',
-      enforceAnalytics: process.env.BILLING_ENFORCE_ANALYTICS === 'true',
-      enforceLighthouse: process.env.BILLING_ENFORCE_LIGHTHOUSE === 'true' });
+    res.set('Cache-Control', 'private, no-store').json({ success: true, data, enforceAudits: true,
+      enforceAnalytics: true,
+      enforceLighthouse: true });
   } catch (error) {
     next(error);
   }

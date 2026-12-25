@@ -5,12 +5,11 @@ import { reservationFilter } from './access.service.js';
 
 const DAY = 86400000;
 const grants = () => mongoose.connection.collection('billing_grants');
-export const analyticsEnforced = () => process.env.BILLING_ENFORCE_ANALYTICS === 'true';
 
 export function retentionPolicy(rows, now = new Date()) {
   const valid = rows.filter(row => row.features?.analytics && row.limits?.retentionDays > 0 &&
     !row.revokedAt && row.startsAt <= now && (!row.expiresAt || row.expiresAt > now));
-  if (!valid.length) throw new ApiError(402, 'Analytics access is inactive. Review Usage & Billing.');
+  if (!valid.length) throw new ApiError(402, 'MODULE_ACCESS_REQUIRED');
   const days = Math.max(...valid.map(row => row.limits.retentionDays));
   // UTC calendar days keep shared query cache keys stable across widget requests.
   const since = new Date(Math.floor(+now / DAY) * DAY - (days - 1) * DAY);
@@ -18,13 +17,10 @@ export function retentionPolicy(rows, now = new Date()) {
 }
 
 export async function analyticsPolicy(domainId, ownerId, session) {
-  if (!analyticsEnforced()) return null;
-  if (!ownerId) {
-    const domain = await Domain.findOne({ domainId, isActive: true, verificationStatus: 'verified' })
-      .select('ownerId').session(session ?? null).lean();
-    if (!domain) throw ApiError.notFound('Verified website not found.');
-    ownerId = domain.ownerId;
-  }
+  const domain = await Domain.findOne({domainId,...(ownerId && {ownerId:String(ownerId)}),isActive:true,verificationStatus:'verified'})
+    .select('ownerId').session(session ?? null).lean();
+  if (!domain) throw ApiError.notFound('DOMAIN_NOT_VERIFIED');
+  ownerId = domain.ownerId;
   const now = new Date();
   const rows = await grants().find({
     ownerId: String(ownerId), domainIds: domainId, 'features.analytics': true, revokedAt: null,
@@ -44,7 +40,6 @@ export function restrictRanges(current, previous, policy) {
 // The source collection's unique index is the idempotency record. Both source
 // writes and quota updates roll back together, including on worker retries.
 export async function recordAnalytics(domainId, meter, timestamp, persist) {
-  if (!analyticsEnforced()) return persist();
   if (!['analyticsPageviews', 'analyticsEvents'].includes(meter)) throw ApiError.badRequest('Invalid metric.');
   if (!mongoose.get('transactionAsyncLocalStorage')) throw ApiError.serviceUnavailable();
   return mongoose.connection.transaction(async session => {
@@ -56,12 +51,25 @@ export async function recordAnalytics(domainId, meter, timestamp, persist) {
     const expiresAt = new Date((Math.floor(+time / DAY) + policy.days) * DAY);
     const result = await persist(expiresAt);
     if (result.inserted) {
-      const filter = reservationFilter(policy.ownerId, domainId, meter, 1, null, new Date());
-      const charged = await grants().findOneAndUpdate(filter, { $inc: { ['used.' + meter]: 1 } }, {
-        session, sort: { expiresAt: 1, _id: 1 }, returnDocument: 'after', includeResultMetadata: false,
-      });
-      if (!charged) throw new ApiError(402, 'Analytics allowance exhausted.');
+      await debit(policy.ownerId,domainId,meter,session);
     }
     return result;
   });
+}
+
+export async function debit(ownerId,domainId,meter,session) {
+  const now = new Date();
+  const filter = reservationFilter(ownerId,domainId,'analyticsEvents',1,null,now);
+  // Older purchases have a separate pageview meter.
+  if (meter === 'analyticsPageviews') {
+    const legacy = reservationFilter(ownerId,domainId,meter,1,null,now);
+    const row = await grants().findOneAndUpdate({...legacy,'limits.analyticsPageviews':{$gt:0}},
+      {$inc:{'used.analyticsPageviews':1}},{session,includeResultMetadata:false,sort:{expiresAt:1}});
+    if (row) return {grantId:row._id,meter};
+    filter['limits.analyticsPageviews'] = {$exists:false};
+  }
+  const row = await grants().findOneAndUpdate(filter,{$inc:{'used.analyticsEvents':1}},
+    {session,includeResultMetadata:false,sort:{expiresAt:1,_id:1}});
+  if (!row) throw new ApiError(402,'USAGE_LIMIT_EXCEEDED');
+  return {grantId:row._id,meter:'analyticsEvents'};
 }

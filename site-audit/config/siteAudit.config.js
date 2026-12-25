@@ -51,7 +51,7 @@ export const siteAuditConfig = {
     chromePath: process.env.CHROME_PATH || undefined,
     chromeFlags: list([
       '--headless=new',
-      '--no-sandbox',
+      '--disable-quic',
       '--disable-gpu',
       '--disable-dev-shm-usage',
     ]),
@@ -59,7 +59,7 @@ export const siteAuditConfig = {
     defaultStrategies: list(['mobile', 'desktop']),
     saveReports: bool(true),
     runTimeoutMs: int(120_000),
-    parallelism: int(2),
+    parallelism: Math.max(1,Math.min(2,Number(process.env.LIGHTHOUSE_CONCURRENCY)||1)),
   },
 };
 

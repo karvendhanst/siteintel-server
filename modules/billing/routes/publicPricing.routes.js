@@ -10,8 +10,8 @@ router.get('/', async (_req, res) => {
 });
 
 router.get('/:code', async (req, res) => {
-  const code = req.params.code.toUpperCase();
-  if (!/^[A-Z][A-Z0-9_]{1,63}$/.test(code)) throw ApiError.notFound('Product not found.');
+  const code = req.params.code.toLowerCase();
+  if (!/^[a-z][a-z0-9_]{1,63}$/.test(code)) throw ApiError.notFound('Product not found.');
   const [product] = await listProducts(code);
   if (!product) throw ApiError.notFound('Product not found.');
   res.set('Cache-Control', 'public, max-age=60').json({ success: true, data: product });

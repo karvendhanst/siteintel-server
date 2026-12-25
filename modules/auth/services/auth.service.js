@@ -1,3 +1,4 @@
+import { sendCode, withVerifiedCode } from './emailOtp.js';
 import crypto from 'node:crypto';
 import { z } from 'zod';
 import { ApiError } from '../../../common/errors/ApiError.js';
@@ -28,6 +29,11 @@ export const registerSchema = z.object({
   name: z.string().trim().min(1, 'Name is required').max(120),
   email: z.string().trim().email('Valid email is required').max(200),
   password: z.string().min(6, 'Password must be at least 6 characters').max(128),
+});
+
+export const signupCodeSchema = registerSchema.pick({ email: true });
+export const verifiedSignupSchema = registerSchema.extend({
+  code: z.string().regex(/^\d{6}$/, 'Enter your six-digit email verification code.'),
 });
 
 export const loginSchema = z.object({
@@ -76,24 +82,35 @@ export const clearSessionCookie = (res) => {
 };
 
 export class AuthService {
+  static async requestSignupCode(input, ip) {
+    const email = input.email.toLowerCase();
+    const bucket = Math.floor(Date.now() / 3600000);
+    try {
+      if (redisClient.status === 'wait') await redisClient.connect();
+      for (const [value, limit] of [['ip:' + ip, 30], ['email:' + email, 6]]) {
+        const key = 'signup:' + bucket + ':' + hashToken(value);
+        const count = await redisClient.incr(key);
+        if (count === 1) await redisClient.expire(key, 7200);
+        if (count > limit) throw new ApiError(429, 'Too many verification requests. Try again later.');
+      }
+    } catch (error) {
+      if (error instanceof ApiError) throw error;
+      throw ApiError.serviceUnavailable('Verification temporarily unavailable.');
+    }
+    if (await User.exists({ email })) throw ApiError.conflict('An account with this email already exists.');
+    return sendCode('signup:' + email, email);
+  }
+
   static async register(input) {
     const email = input.email.toLowerCase();
-    const existing = await User.findOne({ email }).lean();
-    if (existing) {
-      throw ApiError.conflict('An account with this email already exists.');
-    }
-
-
-    const user = await User.create({
-      name: input.name,
-      email,
-      passwordHash: hashPassword(input.password),
-      role: 'owner',
-      status: 'active',
+    return withVerifiedCode('signup:' + email, input.code, async () => {
+      const user = await User.create({
+        name: input.name, email, passwordHash: hashPassword(input.password),
+        emailVerifiedAt: new Date(), role: 'owner', status: 'active',
+      });
+      const session = await createSession(user._id);
+      return { user: serializeUser(user), session };
     });
-
-    const session = await createSession(user._id);
-    return { user: serializeUser(user), session };
   }
 
   static async login(input) {

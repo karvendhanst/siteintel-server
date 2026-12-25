@@ -7,6 +7,7 @@ const userSchema = new mongoose.Schema(
     passwordHash: { type: String, required: true, select: false },
     role: { type: String, default: 'owner' },
     status: { type: String, enum: ['active', 'inactive', 'suspend', 'deleted'], default: 'active' },
+    emailVerifiedAt: Date,
     lastSeen: { type: Date, default: null },
   },
   {

@@ -27,6 +27,15 @@
     return;
   }
 
+  var setup = /^#siteintel-setup=([a-f0-9]{64})$/.exec(window.location?.hash || '');
+  if (setup) {
+    history.replaceState(history.state, '', location.pathname + location.search);
+    fetch(serverUrl + '/v1/analytics/setup/' + domainId, {
+      method: 'POST', credentials: 'omit', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ trackingKey: trackingKey, nonce: setup[1] })
+    }).catch(function () {});
+    return;
+  }
   window.__SITEINTEL_TRACKER_INITIALIZED__ = true;
 
   function disableTrackApi() {

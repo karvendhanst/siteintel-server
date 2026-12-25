@@ -1,3 +1,5 @@
+import { getAccess } from '../../modules/billing/services/access.service.js';
+import { byCode } from '../../modules/billing/catalog.config.js';
 import { createReservedAudit, failQueuedAudit, settleAudit } from './auditBilling.js';
 import AnalyticsDomain from '../../models/analytics/AnalyticsDomain.model.js';
 import mongoose from 'mongoose';
@@ -15,9 +17,10 @@ import { normalizeAndValidateStartUrl } from '../engine/audit/urlPolicy.js';
 import { isSiteAuditRabbitConfigured, publishAuditJob } from '../messaging/siteAuditQueue.js';
 
 export const startAuditSchema = z.object({
-  standaloneReport: z.boolean().optional(),
+  trial: z.boolean().default(false),
+  legacyCode: z.string().regex(/^[A-Z][A-Z0-9_]{1,63}$/).optional(),
   projectId: z.string().trim().min(1).max(200),
-  requestId: z.string().trim().min(1).max(200).optional(),
+  requestId: z.string().trim().min(1).max(200),
   maxPages: z.number().int().min(siteAuditConfig.audit.minPages).optional(),
   lighthouse: z
     .object({
@@ -46,6 +49,7 @@ export async function startAudit(rawInput, ownerId) {
     throw new AppError('VALIDATION_ERROR', 'Choose a registered domain and valid audit options.');
   }
   const input = parsed.data;
+  if (!byCode.site_audit.active || !byCode.site_audit.available) throw new AppError('VALIDATION_ERROR','PRODUCT_UNAVAILABLE');
   const domain = await AnalyticsDomain.findOne({
     ownerId: String(ownerId),
     domainId: input.projectId,
@@ -72,27 +76,23 @@ export async function startAudit(rawInput, ownerId) {
     }
   }
 
-  const maxPages = input.maxPages ?? siteAuditConfig.audit.defaultMaxPages;
-  if (maxPages > siteAuditConfig.audit.maxPagesLimit) {
-    throw new AppError(
-      'AUDIT_PAGE_LIMIT_EXCEEDED',
-      `Max pages cannot exceed ${siteAuditConfig.audit.maxPagesLimit}.`
-    );
-  }
-
+  const product = byCode.site_audit;
+  const legacy = input.legacyCode && (await getAccess(String(ownerId),input.projectId))
+    .find(g=>g.active && g.code===input.legacyCode);
+  if (input.legacyCode && (!legacy || input.trial)) throw new AppError('VALIDATION_ERROR','Invalid prior purchase.');
+  const standaloneReport = !!legacy && legacy.code === 'LIGHTHOUSE_SINGLE';
+  const limits = legacy ? {...legacy.limits,pagesPerAudit:standaloneReport?1:legacy.limits.pagesPerAudit} :
+    input.trial ? product.trial : product.limits;
+  const maxPages = Math.min(input.maxPages ?? limits.pagesPerAudit,limits.pagesPerAudit,siteAuditConfig.audit.maxPagesLimit);
   const startUrl = await normalizeAndValidateStartUrl(domain.domain_url);
   const auditId = new mongoose.Types.ObjectId();
-
-  const meterLighthouse = process.env.BILLING_ENFORCE_LIGHTHOUSE === 'true';
-  const lighthouse = lighthouseConfig(input.lighthouse);
-  if (meterLighthouse && !input.lighthouse?.mode) lighthouse.mode = 'none';
-  if (input.standaloneReport && (!meterLighthouse || maxPages !== 1 ||
-      lighthouse.mode !== 'sample' || lighthouse.maxPages !== 1 || lighthouse.strategies.length !== 1)) {
-    throw new AppError('VALIDATION_ERROR', 'Choose one page and one device for a single report.');
-  }
+  const lighthouse = lighthouseConfig({ mode:'sample', strategies:[input.lighthouse?.strategies?.[0] || 'mobile'],
+    maxPages: Math.min(maxPages,limits.lighthouseRuns) });
+  if (legacy && !limits.lighthouseRuns) lighthouse.mode='none';
   const document = {
-    standaloneReport: !!input.standaloneReport,
-    meterLighthouse,
+    legacyCode: input.legacyCode, standaloneReport, meterLighthouse:!!legacy,
+    trial: input.trial,
+    reportDays: legacy ? undefined : limits.reportDays,
     _id: auditId,
     ownerId,
     projectId: input.projectId,
@@ -102,10 +102,8 @@ export async function startAudit(rawInput, ownerId) {
     config: { maxPages, lighthouse },
   };
 
-  const metered = process.env.BILLING_ENFORCE_AUDITS === 'true';
   try {
-    if (metered || document.standaloneReport) await createReservedAudit(document);
-    else await Audit.create(document);
+    await createReservedAudit(document);
   } catch (error) {
     // Racing submissions may lose either the request index or the last quota slot.
     if (input.requestId && (error.code === 11000 || error.statusCode === 402)) {
@@ -130,7 +128,7 @@ export async function startAudit(rawInput, ownerId) {
 export async function getAuditOrThrow(auditId, ownerId = null) {
   if (!mongoose.isValidObjectId(auditId)) throw new AppError('NOT_FOUND', 'Audit not found.');
   if (!mongoose.isValidObjectId(ownerId)) throw new AppError('NOT_FOUND', 'Audit not found.');
-  const filter = { _id: auditId, ownerId };
+  const filter = { _id: auditId, ownerId, $or:[{reportExpiresAt:null},{reportExpiresAt:{$gt:new Date()}}] };
   const audit = await Audit.findOne(filter).lean();
   if (!audit) throw new AppError('NOT_FOUND', 'Audit not found.');
   return audit;

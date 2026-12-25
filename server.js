@@ -1,4 +1,5 @@
 import 'dotenv/config';
+import { ensureIndexes, startMaintenance } from './modules/billing/services/maintenance.js';
 import express from 'express';
 import cors from 'cors';
 import cookieParser from 'cookie-parser';
@@ -47,6 +48,7 @@ app.use('/v1/analytics/custom-tracker.js', openCors);
 app.use('/v1/analytics/ingest', openCors);
 app.use('/v1/analytics/event', openCors);
 app.use('/v1/analytics/presence', openCors);
+app.use('/v1/analytics/setup', openCors);
 
 app.use(
   cors({
@@ -57,7 +59,14 @@ app.use(
 
 // ─── Database & Message Brokers ───────────────────────────────────────────────
 
-connectDB();
+await connectDB();
+if (mongoose.connection.readyState !== 1) throw Error('MongoDB unavailable.');
+const topology = await mongoose.connection.db.admin().command({hello:1});
+if (!topology.setName && topology.msg !== 'isdbgrid') {
+  throw Error('SiteIntel billing requires MongoDB replica-set or sharded transactions.');
+}
+await ensureIndexes();
+startMaintenance();
 
 // The subscriber uses a separate connection. Warm the request client before
 // the first tracker request so readiness reflects the actual Redis connection.
@@ -80,7 +89,10 @@ if (siteAuditConfig.rabbitmq.url) {
 app.use('/v1/public/products', publicPricingRoutes);
 app.use('/v1/billing', paymentRoutes);
 app.use('/v1/auth', authRoutes);
-app.use('/v1/seo', seoRoutes);
+app.use('/v1/seo', (req, res, next) => {
+  if (req.method === 'DELETE' && req.path === '/connection') return next();
+  res.status(403).json({ success: false, code: 'PRODUCT_UNAVAILABLE', message: 'SEO Reports are coming soon.' });
+}, seoRoutes);
 app.use('/v1/analytics/domains', domainRoutes);
 app.use('/v1/analytics/web', webAnalyticsRoutes);
 app.use('/v1/analytics', trackingRoutes);

@@ -22,6 +22,8 @@ export function auditView(audit) {
   return {
     id: String(audit._id),
     projectId: audit.projectId,
+    trial: !!audit.trial,
+    reportExpiresAt: audit.reportExpiresAt,
     startUrl: audit.startUrl,
     status: audit.status,
     currentPhase: audit.currentPhase,

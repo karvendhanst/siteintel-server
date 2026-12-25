@@ -1,3 +1,4 @@
+import { confirmSetup } from '../../billing/services/trials.js';
 import express from 'express';
 import isAuth from '../../../middleware/auth.middleware.js';
 import {
@@ -15,6 +16,7 @@ import {
   rotateTrackingKey,
 } from '../controllers/tracker.controller.js';
 import {
+  ingestBatch,
   ingestBeacon,
   trackEvent,
   trackPresence,
@@ -29,6 +31,8 @@ const router = express.Router();
 
 // Public: tracker script and beacons (requires valid trackingKey + verified domain)
 router.get('/custom-tracker.js', getTrackerScript);
+router.post('/batch/:domainId',rateLimitAnalytics,requireTrackingKey,requireVerifiedDomain,ingestBatch);
+router.post('/setup/:domainId', rateLimitAnalytics, requireTrackingKey, requireVerifiedDomain, confirmSetup);
 router.post(
   '/ingest/:domainId',
   rateLimitAnalytics,

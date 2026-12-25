@@ -1,4 +1,3 @@
-import { meteringEnabled } from '../release.js';
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { ApiError } from '../../../common/errors/ApiError.js';
 
@@ -14,7 +13,7 @@ export function assertPaymentMode(env = process.env) {
 export function checkoutEnabled() {
   try { assertPaymentMode(); } catch { return false; }
   const env = process.env;
-  if (env.RAZORPAY_KEY_ID?.startsWith('rzp_live_') && !meteringEnabled(env)) return false;
+  if (env.RAZORPAY_MODE !== 'test' || !env.RAZORPAY_KEY_ID?.startsWith('rzp_test_')) return false;
   return Boolean(env.RAZORPAY_CHECKOUT_ENABLED === 'true' && env.RAZORPAY_KEY_ID &&
     env.RAZORPAY_KEY_SECRET && env.RAZORPAY_WEBHOOK_SECRET &&
     env.RAZORPAY_KEY_SECRET !== env.RAZORPAY_WEBHOOK_SECRET);
@@ -24,7 +23,7 @@ export function authenticateSignature(payload, signature, secret) {
   if (!secret) throw ApiError.serviceUnavailable('Payment verification unavailable.');
   if (typeof signature !== 'string' || !/^[a-f0-9]{64}$/i.test(signature) ||
       !timingSafeEqual(createHmac('sha256', secret).update(payload).digest(), Buffer.from(signature, 'hex'))) {
-    throw ApiError.forbidden('Invalid payment signature.');
+    throw ApiError.forbidden('PAYMENT_VERIFICATION_FAILED');
   }
 }
 

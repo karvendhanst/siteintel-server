@@ -7,10 +7,11 @@ import { createReservedAudit, settleAudit, failQueuedAudit, recoverAuditUsage } 
 
 function fixture(t) {
   const session = {};
-  const audit = { _id: 'a1', ownerId: 'owner', projectId: 'site', config: { maxPages: 10 }, status: 'queued' };
+  const audit = { _id: 'a1', ownerId: 'owner', projectId: 'site', pagesCrawled: 3, config: { maxPages: 10, lighthouse:{maxPages:3} }, status: 'queued' };
   const calls = [];
   let op;
   const grants = {
+    findOne: async () => null,
     findOneAndUpdate: async (filter, update, options) => {
       assert.equal(options.session, session);
       assert.equal(filter.domainIds, 'site');
@@ -18,7 +19,7 @@ function fixture(t) {
       assert.equal(filter['features.siteAudit'], true);
       assert.deepEqual(filter.$expr.$and[1], { $gte: ['$limits.pagesPerAudit', 10] });
       calls.push(update.$inc);
-      return { _id: 'grant' };
+      return { _id: 'grant', limits:{lighthouseRuns:3} };
     },
     updateOne: async (_, update) => { calls.push(update.$inc); return { matchedCount: 1 }; },
   };
@@ -34,7 +35,7 @@ function fixture(t) {
     },
   };
   t.mock.method(mongoose.connection, 'transaction', fn => fn(session));
-  t.mock.method(mongoose.connection, 'collection', name => name === 'billing_grants' ? grants : operations);
+  t.mock.method(mongoose.connection, 'collection', name => name === 'billing_slots' ? {updateOne:async()=>({modifiedCount:1}),updateMany:async()=>({})} : name === 'billing_grants' ? grants : operations);
   t.mock.method(Domain, 'findOne', () => ({ session: () => ({ lean: () => ({}) }) }));
   t.mock.method(Audit, 'create', async ([doc], options) => {
     assert.equal(options.session, session);
@@ -93,17 +94,9 @@ test('worker sweep restores an abandoned reservation', async t => {
   assert.equal(calls[1]['used.auditRuns'], -1);
 });
 
-test('standalone report reserves only its purchased Lighthouse unit and restores unused access', async t => {
-  const { audit, calls, grants } = fixture(t);
-  audit.standaloneReport = true;
-  grants.findOneAndUpdate = async (filter, update) => {
-    assert.equal(filter.code, 'LIGHTHOUSE_SINGLE');
-    assert.equal(filter['features.lighthouse'], true);
-    assert.deepEqual(update.$inc, { 'used.lighthouseRuns': 1 });
-    return { _id: 'g' };
-  };
-  await createReservedAudit(audit);
-  audit.status = 'completed';
-  await settleAudit(audit);
-  assert.deepEqual(calls, [{ 'used.lighthouseRuns': -1 }]);
+test('cannot reserve more Lighthouse reports than the grant allows', async t=>{
+  const {audit}=fixture(t);
+  audit.config.lighthouse.maxPages=4;
+  await assert.rejects(createReservedAudit(audit),{statusCode:402});
+  assert.equal(Audit.create.mock.callCount(),0);
 });

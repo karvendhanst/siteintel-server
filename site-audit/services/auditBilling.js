@@ -9,10 +9,10 @@ const terminal = ['completed', 'failed', 'cancelled'];
 export async function createReservedAudit(audit) {
   const result = await reserveUsage({
     ownerId: String(audit.ownerId), domainId: audit.projectId, operationId: operationId(audit),
-    ...(audit.standaloneReport
-      ? { meter: 'lighthouseRuns', productCode: 'LIGHTHOUSE_SINGLE' }
-      : { meter: 'auditRuns', pages: audit.config.maxPages }),
-  }, async session => {
+    meter:audit.standaloneReport?'lighthouseRuns':'auditRuns', pages:audit.config.maxPages,
+    trial:audit.trial, productCode:audit.legacyCode,
+  }, async (session, grant) => {
+    if (!audit.legacyCode && audit.config.lighthouse.maxPages > grant.limits.lighthouseRuns) throw new ApiError(402,'AUDIT_CREDIT_REQUIRED');
     await Audit.create([{ ...audit, billingPending: true }], { session });
   });
   if (result.duplicate) throw ApiError.conflict('This audit has already been reserved.');
@@ -22,10 +22,13 @@ export async function settleAudit(audit) {
   if (!audit?.billingPending || !terminal.includes(audit.status)) return;
   // Standalone reports settle with the report write. Release any unused reservation
   // when the scan ends without a report (for example, a robots exclusion).
-  const state = !audit.standaloneReport && audit.status === 'completed' ? 'consumed' : 'released';
+  const state = !audit.standaloneReport && audit.status === 'completed' && audit.pagesCrawled > 0 ? 'consumed' : 'released';
   await settleUsage(String(audit.ownerId), operationId(audit), state);
   // A crash here is safe. The immutable operation can only settle once.
-  await Audit.updateOne({ _id: audit._id, billingPending: true }, { $unset: { billingPending: 1 } });
+  await Audit.updateOne({ _id: audit._id, billingPending: true }, {
+    $unset: { billingPending: 1 },
+    ...(audit.reportDays && { $set: { reportExpiresAt:new Date(+(audit.completedAt || new Date()) + audit.reportDays*86400000) } })
+  });
 }
 
 export async function failQueuedAudit(id) {
@@ -41,7 +44,7 @@ export async function recoverAuditUsage() {
   const cutoff = new Date(Date.now() - siteAuditConfig.audit.maxDurationHours * 3600000);
   const rows = await Audit.find({ billingPending: true, $or: [
     { status: { $in: terminal } }, { updatedAt: { $lt: cutoff } },
-  ] }).select('ownerId status updatedAt billingPending standaloneReport').limit(100).lean();
+  ] }).select('ownerId status updatedAt billingPending standaloneReport reportDays pagesCrawled completedAt').limit(100).lean();
   for (let audit of rows) {
     try {
       if (!terminal.includes(audit.status)) {

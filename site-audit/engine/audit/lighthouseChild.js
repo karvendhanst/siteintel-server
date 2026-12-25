@@ -1,13 +1,16 @@
+import { startProxy } from './lighthouseProxy.js';
 import * as chromeLauncher from 'chrome-launcher';
 import lighthouse from 'lighthouse';
 import desktopConfig from 'lighthouse/core/config/desktop-config.js';
 import { summarizeLhr } from './lighthouseSummary.js';
 
+let proxy;
 let chrome = null;
 let launching = null;
 let terminating = false;
 const killChrome = () => {
   try {
+    proxy?.close();
     chrome?.kill();
   } catch {
     // already gone
@@ -36,6 +39,9 @@ process.once(
   'message',
   async ({ url, strategy, categories, saveReport, chromePath, chromeFlags, timeoutMs }) => {
     try {
+      proxy = await startProxy();
+      chromeFlags = [...chromeFlags,'--proxy-server=http://127.0.0.1:'+proxy.port,
+        '--proxy-bypass-list=<-loopback>','--force-webrtc-ip-handling-policy=disable_non_proxied_udp'];
       launching = chromeLauncher.launch({ chromePath, chromeFlags, logLevel: 'silent' });
       chrome = await launching;
       if (terminating) return; // the SIGTERM handler closes it

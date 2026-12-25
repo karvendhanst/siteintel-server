@@ -5,7 +5,8 @@ import {
   clearSessionCookie,
   hashToken,
   loginSchema,
-  registerSchema,
+  signupCodeSchema,
+  verifiedSignupSchema,
   SESSION_COOKIE_NAME,
   setSessionCookie,
 } from '../services/auth.service.js';
@@ -18,8 +19,13 @@ const parseOrThrow = (schema, body) => {
   return result.data;
 };
 
+export const requestSignupCode = asyncHandler(async (req, res) => {
+  const data = await AuthService.requestSignupCode(parseOrThrow(signupCodeSchema, req.body), req.ip);
+  res.set('Cache-Control', 'no-store').json({ success: true, data });
+});
+
 export const register = asyncHandler(async (req, res) => {
-  const data = parseOrThrow(registerSchema, req.body);
+  const data = parseOrThrow(verifiedSignupSchema, req.body);
   const { user, session } = await AuthService.register(data);
   setSessionCookie(res, session.rawToken, session.expiresAt);
   return res.status(201).json({ success: true, data: { user } });

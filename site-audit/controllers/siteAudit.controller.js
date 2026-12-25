@@ -45,7 +45,7 @@ export async function createAudit(req, res) {
 
 export async function listAudits(req, res) {
   const q = parseQuery(historyQuerySchema, req.query);
-  const filter = {};
+  const filter = {$or:[{reportExpiresAt:null},{reportExpiresAt:{$gt:new Date()}}]};
   filter.ownerId = req.user.userId;
   if (q.projectId) filter.projectId = q.projectId;
   if (q.status) filter.status = q.status;

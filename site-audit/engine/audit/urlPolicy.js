@@ -31,7 +31,9 @@ function isPrivateIpv4(host) {
     a === 0 ||
     (a === 169 && b === 254) ||
     (a === 172 && b >= 16 && b <= 31) ||
-    (a === 192 && b === 168) ||
+    (a === 192 && [0,168].includes(b)) ||
+    (a === 198 && b === 51 && parts[2] === 100) ||
+    (a === 203 && b === 0 && parts[2] === 113) ||
     (a === 100 && b >= 64 && b <= 127) ||
     (a === 198 && (b === 18 || b === 19)) ||
     a >= 224
@@ -57,7 +59,8 @@ function isPrivateIpv6(host) {
   if (value.startsWith('fc') || value.startsWith('fd')) return true;
   if (/^fe[89ab]/.test(value)) return true;
   const v4 = mappedIpv4(value);
-  return Boolean(v4 && isPrivateIpv4(v4));
+  if (v4) return isPrivateIpv4(v4);
+  return value.includes(':') && (!/^[23][0-9a-f]{3}:/.test(value) || /^(2002:|2001:(db8|0):)/.test(value));
 }
 
 function isIpLiteral(host) {

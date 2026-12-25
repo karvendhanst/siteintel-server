@@ -1,3 +1,5 @@
+import { byCode } from '../../../modules/billing/catalog.config.js';
+import { verifiedDomain } from '../../../modules/billing/services/trials.js';
 import { executeReport } from '../../services/lighthouseBilling.js';
 import { settleAudit } from '../../services/auditBilling.js';
 import mongoose from 'mongoose';
@@ -538,7 +540,7 @@ export async function finalizeAudit(auditId, crawl) {
     return;
   }
 
-  await settleTerminal({ ...audit, status: 'completed' });
+  await settleTerminal({ ...audit, pagesCrawled: stats.attempted, status: 'completed' });
   await publishEvent(
     'audit.completed',
     {
@@ -579,6 +581,15 @@ export async function runAudit(auditId, signal, _channel, config) {
   }
 
   try {
+    await verifiedDomain(String(audit.ownerId),audit.projectId);
+    if (audit.reportDays) {
+      const limits = audit.trial ? byCode.site_audit.trial : byCode.site_audit.limits;
+      const lh = audit.config.lighthouse;
+      if (!audit.billingPending || audit.config.maxPages > limits.pagesPerAudit ||
+          lh.mode !== 'sample' || lh.strategies.length !== 1 || !(lh.maxPages > 0 && lh.maxPages <= limits.lighthouseRuns)) {
+        throw Error('Audit exceeds reserved limits.');
+      }
+    }
     const setup = await prepareAudit(audit, signal, config);
     checkCancelled(signal, auditId);
 

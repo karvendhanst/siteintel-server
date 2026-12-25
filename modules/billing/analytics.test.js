@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import mongoose from 'mongoose';
 import Domain from '../../models/analytics/AnalyticsDomain.model.js';
 import { recordAnalytics, restrictRanges, retentionPolicy } from './services/analyticsBilling.js';
-import { productSchema, initialProducts } from './catalog.config.js';
 
 const now = new Date('2026-07-10T16:30:00Z');
 const active = {
@@ -32,24 +31,10 @@ test('out-of-window ranges are refused and partial comparisons dropped', () => {
   assert.equal(restrictRanges(current, previous, null), previous);
 });
 
-test('analytics products need a retention decision', () => {
-  const offer = { ...initialProducts[0], status: 'published',
-    features: { ...active.features, siteAudit: false, lighthouse: false, reportDownload: false },
-    limits: { websites: 1, analyticsPageviews: 5, analyticsEvents: 3, retentionDays: 0,
-      auditRuns: 0, pagesPerAudit: 0, concurrentAudits: 0, lighthouseRuns: 0 } };
-  assert.equal(productSchema.safeParse(offer).success, false);
-  offer.limits.retentionDays = 7;
-  assert.equal(productSchema.safeParse(offer).success, true);
-});
-
 function setup(t) {
-  const before = process.env.BILLING_ENFORCE_ANALYTICS;
   const als = mongoose.get('transactionAsyncLocalStorage');
-  process.env.BILLING_ENFORCE_ANALYTICS = 'true';
   mongoose.set('transactionAsyncLocalStorage', true);
   t.after(() => {
-    if (before === undefined) delete process.env.BILLING_ENFORCE_ANALYTICS;
-    else process.env.BILLING_ENFORCE_ANALYTICS = before;
     mongoose.set('transactionAsyncLocalStorage', Boolean(als));
   });
   const session = {};

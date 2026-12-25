@@ -20,6 +20,9 @@ const auditSchema = new Schema(
   {
     ownerId: { type: Schema.Types.ObjectId, required: true, index: true },
     projectId: { type: String, default: null },
+    reportExpiresAt: {type:Date,index:true},
+    reportDays: Number,
+    trial: Boolean,
     billingPending: Boolean,
     meterLighthouse: Boolean,
     standaloneReport: Boolean,

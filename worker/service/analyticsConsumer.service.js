@@ -1,3 +1,4 @@
+import { deliverView } from '../../modules/billing/services/outbox.js';
 import {
   createConnection,
   createAndTrackChannel,
@@ -75,7 +76,8 @@ export const startAnalyticsConsumer = async () => {
       }
 
       try {
-        await processPageView(jobData);
+        if (jobData.outboxId) await deliverView(jobData.outboxId,processPageView);
+        else await processPageView(jobData);
         await publishAnalyticsUpdate({
           domainId: jobData.domainId,
           changed: ['visitor', 'session', 'page_view', 'event', 'daily_stats'],
