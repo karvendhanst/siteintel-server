@@ -4,7 +4,7 @@
 
 Run the API, analytics worker and audit worker against the same MongoDB replica set, Valkey and RabbitMQ. The API checks transaction support and creates missing indexes at startup. A standalone MongoDB server cannot support the transactional reservations.
 
-No product seeding is required. Versioned products live in catalog.config.js. Keep published versions immutable and increment the version when changing a price or benefit. Orders snapshot the selected version. SEO Reports supports a website-scoped trial after successful Google synchronization. SEO purchases and All Access remain disabled pending paid synchronization validation.
+No product seeding is required. Versioned products live in catalog.config.js. Keep published versions immutable and increment the version when changing a price or benefit. Orders snapshot the selected version. SEO Reports supports a website-scoped trial after successful Google synchronization. Standalone SEO purchases remain disabled. All Access uses the existing combined grant and requires configured Search Console credentials. With Razorpay test mode, checkout is available unless ALL_ACCESS_ENABLED=false. Live bundle checkout requires ALL_ACCESS_ENABLED=true in addition to valid live payment and SEO settings. Validate paid Google synchronization, bundle expiry and refund handling in staging before enabling live sales. Restart the API after configuration changes.
 
 Registration, email verification and website ownership verification are separate. Customers can register and verify a website for free. A trial requires a verified email and domain. For Analytics, install the current script and open the one-time link in Billing & Usage. An audit trial is reserved when the user starts the limited audit.
 

@@ -19,7 +19,7 @@ try {
     '/auth/me': { user: { email: 'test@example.test' } },
     '/analytics/domains': [site],
     '/analytics/domains/test/access': [{ ...product, trial:false, startsAt:new Date(), expiresAt:new Date(Date.now()+86400000), active: true, auditSlots: 1, remaining: { auditRuns: 3, lighthouseRuns: 2, analyticsPageviews: 9000, analyticsEvents: 8000 } }],
-    '/public/products': products.map(p=>({...p,checkoutEnabled:p.available})),
+    '/public/products': products.map(p=>({...p,checkoutEnabled:p.available && p.purchasable})),
     '/billing/payments': { payments: [{ product, paymentId: 'pay_test', state: 'paid', paidAt: new Date() }] },
     '/billing/checkout-preview': { mode:'test', startsAt:new Date(), expiresAt:new Date(Date.now()+30*86400000), amountPaise:4900 },
     '/billing/orders': { mode:'test', key:'rzp_test_fixture', order_id:'order_fixture', amount: 4900, currency: 'INR' },
@@ -30,7 +30,7 @@ try {
   let checkedDomains = false;
   page.on('request', async req => {
     const path = new URL(req.url()).pathname;
-    const document = ['/login','/seo-reports','/register','/websites','/overview','/billing', '/pricing', '/demo', '/analytics', '/audit'].includes(path);
+    const document = ['/login','/seo-reports','/register','/websites','/home','/overview','/billing', '/pricing', '/demo', '/analytics', '/audit'].includes(path);
     if (document || /^\/assets\/[\w.-]+$/.test(path)) {
       const file = document ? '/index.html' : path;
       const contentType = { html:'text/html', css:'text/css', js:'text/javascript', svg:'image/svg+xml' }[file.split('.').pop()];
@@ -95,8 +95,27 @@ try {
   await click('pay ');
   await wait('Payment confirmed');
   await page.goto('https://siteintelapp.vercel.app/pricing');
-  await wait('All Access');
-  await wait('Coming Soon');
+  await wait('All Access checkout unavailable');
+  assert.doesNotMatch(await page.evaluate(()=>document.body.innerText),/undefined pages/);
+  const bundle=routes['/public/products'].find(p=>p.code==='all_access');
+  Object.assign(bundle,{available:true,purchasable:true,checkoutEnabled:true});
+  routes['/billing/checkout-preview'].amountPaise=bundle.amountPaise;
+  routes['/billing/orders'].amount=bundle.amountPaise;
+  await page.reload();
+  await wait('Choose All Access');
+  await page.click('a[href="/billing?offer=all_access"]');
+  await wait('Buy All Access');
+  await click('buy all access');
+  await wait('Estimated access');
+  await wait('Website Analytics, Site Audit and SEO Reports start together');
+  const orderRequest=page.waitForRequest(req=>req.url().endsWith('/billing/orders'),{timeout:5000});
+  await click('pay ');
+  const selection=JSON.parse((await orderRequest).postData());
+  assert.equal(selection.code,'all_access');
+  assert.deepEqual(selection.domainIds,['test']);
+  assert.equal(selection.immediate,false);
+  await wait('Payment confirmed');
+  console.log('Combined plan availability, order and simulated checkout passed.');
   assert.doesNotMatch(await page.evaluate(()=>document.body.innerText),/Starter Pass|Agency Pass/);
   routes['/auth/me']={user:null};
   routes['/auth/register/code']={sent:true,retryAfter:60};
@@ -169,7 +188,7 @@ try {
   await page.click('button[type=submit]');
   await wait('Connect your first website');
   assert.ok(checkedDomains, 'Expected a secure session for the domains request');
-  await checkHeader('Overview');
+  await checkHeader('Home');
   assert.ok(await page.$('main svg image[href*="siteintel-mark"]'));
   if (process.env.SETUP_PREVIEW) {
     for (const mode of ['dark','light']) {
@@ -182,6 +201,13 @@ try {
   await page.click('main a[href="/websites"]');
   await wait('Add Domain');
   await checkHeader('Domain Registration');
+  await click('add domain');
+  await wait('Register domain');
+  for (const width of [320,375,768]){
+    await page.setViewport({width,height:740});
+    assert.ok(await page.$eval('[role="dialog"]',dialog=>dialog.scrollWidth<=dialog.clientWidth+1),'Domain form overflow at '+width);
+  }
+  await page.keyboard.press('Escape');
   routes['/auth/me']=routes['/auth/register'];
   routes['/billing/payments']={payments:[]};
   await page.goto('https://siteintelapp.vercel.app/billing');
@@ -212,6 +238,19 @@ try {
   routes['/seo/trial']={success:true};
   await click('start free seo trial');
   await wait('fixture query');
+  routes['/analytics/domains/test/access']=[{...product,active:true,expiresAt:new Date(Date.now()+86400000)}];
+  routes['/analytics/web/summary']={metrics:[{key:'visitors',value:321},{key:'views',value:865}]};
+  routes['/seo/access'].snapshot.rows.summary=[{clicks:75,impressions:500,ctr:0.15}];
+  await page.goto(appOrigin+'/overview');
+  await wait('321');
+  await wait('15.00%');
+  await checkHeader('Home');
+  assert.equal(new URL(page.url()).pathname,'/home');
+  for(const width of [320,768,1280]){
+    await page.setViewport({width,height:740});
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'Home overflow at '+width);
+  }
+  console.log('Verified website Home metrics and legacy redirect passed.');
   console.log('SEO connection, property selection and trial snapshot passed.');
   console.log('New-user signup, empty website state and email gate passed.');
   assert.deepEqual(errors,[]);

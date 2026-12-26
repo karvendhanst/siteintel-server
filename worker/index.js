@@ -1,3 +1,4 @@
+import { cityDatabase } from './utils/cityDatabase.js';
 import 'dotenv/config';
 import mongoose from 'mongoose';
 import { connectDB } from '../config/db.js';
@@ -10,7 +11,7 @@ import {
 } from './service/analyticsConsumer.service.js';
 
 connectDB();
-startAnalyticsConsumer();
+cityDatabase().then(()=>startAnalyticsConsumer());
 startSessionCleanupCron();
 
 const gracefulShutdown = async (signal) => {

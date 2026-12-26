@@ -9,13 +9,7 @@ import { markGone, markPresent } from '../../analytics-core/presence.js';
 
 const STORED_EVENT_TYPES = ['first_visit', 'custom', 'conversion'];
 
-const getClientIp = (req) =>
-  req.headers['cf-connecting-ip'] ||
-  req.headers['x-real-ip'] ||
-  req.headers['x-forwarded-for']?.split(',').shift()?.trim() ||
-  req.socket?.remoteAddress ||
-  req.connection?.remoteAddress ||
-  null;
+import { getClientIp } from '../../../utils/analytics/clientIp.js';
 
 // Current tracker v2: one beacon per page view (sent on page hide / SPA navigation).
 export const ingestBeacon = asyncHandler(async (req, res) => {

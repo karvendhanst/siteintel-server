@@ -5,9 +5,8 @@ import AnalyticsSession from '../../models/analytics/AnalyticsSession.model.js';
 import AnalyticsPageView from '../../models/analytics/AnalyticsPageView.model.js';
 import AnalyticsDailyStats from '../../models/analytics/AnalyticsDailyStats.model.js';
 import AnalyticsEvent from '../../models/analytics/AnalyticsEvent.model.js';
-import AnalyticsIpLocation from '../../models/analytics/AnalyticsIpLocation.model.js';
 import {
-  resolveGeoLocation,
+  resolveGeoLocation, locationFields,
   normalizePathname,
   utcDateString,
   utcHour,
@@ -39,24 +38,8 @@ const upsertedEventsOf = (events, result) => {
 export const processPageView = async (data, settle) => {
   const now = new Date();
 
-  const cleanIp = String(data.ipAddress || '')
-    .replace(/^::ffff:/, '')
-    .trim();
-  let geo = cleanIp ? await AnalyticsIpLocation.findOne({ ip: cleanIp }).lean() : null;
-  if (!geo && cleanIp) {
-    const resolvedGeo = await resolveGeoLocation(cleanIp);
-    try {
-      geo = await AnalyticsIpLocation.findOneAndUpdate(
-        { ip: cleanIp },
-        { $setOnInsert: { ...resolvedGeo, ip: cleanIp } },
-        { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true }
-      ).lean();
-    } catch (err) {
-      if (err.code !== 11000) throw err;
-      geo = await AnalyticsIpLocation.findOne({ ip: cleanIp }).lean();
-    }
-  }
-  geo ||= await resolveGeoLocation(null);
+  // The in-memory database replaces the permanent Mongo cache, including stale Unknown entries.
+  const geo = await resolveGeoLocation(data.ipAddress);
   if (settle) return settle(expiresAt => persistPageView(data,geo,now,expiresAt));
   return recordAnalytics(data.domainId, 'analyticsPageviews', data.entryTime ?? now,
     expiresAt => persistPageView(data, geo, now, expiresAt));
@@ -127,14 +110,7 @@ async function persistPageView(data, geo, now, expiresAt) {
         language: data.language || null,
         screenWidth: Number(data.screenW || 0),
         screenHeight: Number(data.screenH || 0),
-        country: geo.country,
-        countryCode: geo.countryCode || null,
-        region: geo.region,
-        city: geo.city,
-        lat: geo.lat,
-        lng: geo.lng,
-        ipLocationProvider: geo.provider || null,
-        ipLocationSource: geo.source || null,
+        ...locationFields(geo),
         isp: geo.isp || null,
         ipType: geo.ipType || null,
         isVpn: Boolean(geo.isVpn),
@@ -159,6 +135,13 @@ async function persistPageView(data, geo, now, expiresAt) {
     { upsert: true, returnDocument: 'after', includeResultMetadata: true }
   );
   const isNewSession = Boolean(sessionResult.lastErrorObject?.upserted);
+
+  if (!isNewSession && geo.countryCode && !sessionResult.value?.countryCode) {
+    await AnalyticsSession.updateOne(
+      {domainId:data.domainId, sessionId:data.sessionId, ipAddress:data.ipAddress, country:'Unknown'},
+      { $set: locationFields(geo) }
+    );
+  }
 
   if (!isNewSession && channel !== 'Direct') {
     await AnalyticsSession.updateOne(

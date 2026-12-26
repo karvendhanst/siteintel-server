@@ -5,9 +5,8 @@ import {
 
 // ─── Geo ──────────────────────────────────────────────────────────────────────
 
-const PRIVATE_IPS = new Set(['::1', '127.0.0.1', '::ffff:127.0.0.1']);
-const isPrivateIp = (ip) =>
-  PRIVATE_IPS.has(ip) || /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(ip);
+import { normalizeIp, publicIp } from '../../utils/analytics/clientIp.js';
+import { cityDatabase } from './cityDatabase.js';
 
 const unknownGeo = (label = 'Unknown') => ({
   provider: null,
@@ -28,59 +27,29 @@ const unknownGeo = (label = 'Unknown') => ({
   resolvedAt: new Date(),
 });
 
-const normalizeLocation = (payload, ip) => {
-  const data = payload?.data;
-  if (!payload?.success || !data) return null;
+export function locationFields(geo) {
+  const {country,countryCode,region,city,lat,lng,provider,source} = geo;
+  return {country,countryCode,region,city,lat,lng,ipLocationProvider:provider,ipLocationSource:source};
+}
+
+const countries = new Intl.DisplayNames(['en'], { type:'region' });
+
+export async function resolveGeoLocation(value, load = cityDatabase) {
+  const ip = normalizeIp(value);
+  if (!ip) return unknownGeo();
+  if (!publicIp(ip)) return { ...unknownGeo('Localhost'), ip };
+  const db = await load();
+  const record = db?.get(ip);
+  const code = record?.country?.iso_code;
+  if (!code || !/^[A-Z]{2}$/.test(code) || code === 'ZZ') return { ...unknownGeo(), ip };
   return {
-    provider: data.provider || null,
-    ip: data.ip || ip,
-    country: data.country || 'Unknown',
-    countryCode: data.country_code || null,
-    region: data.region || 'Unknown',
-    city: data.city || 'Unknown',
-    lat: Number.isFinite(Number(data.lat)) ? Number(data.lat) : 0,
-    lng: Number.isFinite(Number(data.lon)) ? Number(data.lon) : 0,
-    isp: data.isp || null,
-    ipType: data.ipType || null,
-    isVpn: Boolean(data.isVpn),
-    isTor: Boolean(data.isTor),
-    isProxy: Boolean(data.isProxy),
-    isDatacenter: Boolean(data.isDatacenter),
-    source: payload.source || 'api',
-    resolvedAt: new Date(),
+    ...unknownGeo(), ip, provider:'DB-IP', source:'city-lite',
+    countryCode:code, country:record.country.names?.en || countries.of(code),
+    region:record.subdivisions?.[0]?.names?.en || 'Unknown',
+    city:record.city?.names?.en || 'Unknown',
+    lat:record.location?.latitude ?? 0, lng:record.location?.longitude ?? 0,
   };
-};
-
-export const resolveGeoLocation = async (ipAddress) => {
-  const cleanIp = String(ipAddress || '')
-    .replace(/^::ffff:/, '')
-    .trim();
-  if (!cleanIp) return unknownGeo();
-  if (isPrivateIp(cleanIp)) return { ...unknownGeo('Localhost'), ip: cleanIp };
-
-  const baseUrl = String(process.env.AUTH_SERVER_URL || '').replace(/\/$/, '');
-  if (!baseUrl) {
-    console.error('[analytics-worker] BETTER_AUTH_URL / AUTH_SERVER_URL is not configured');
-    return { ...unknownGeo(), ip: cleanIp };
-  }
-
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 3000);
-  try {
-    const url = new URL(`${baseUrl}/auth/public/get-location`);
-    url.searchParams.set('ip', cleanIp);
-    const response = await fetch(url, { signal: controller.signal });
-    if (!response.ok) throw new Error(`location API returned ${response.status}`);
-    return normalizeLocation(await response.json(), cleanIp) || { ...unknownGeo(), ip: cleanIp };
-  } catch (err) {
-    console.error(`[analytics-worker] Location lookup failed for ${cleanIp}:`, err.message);
-    return { ...unknownGeo(), ip: cleanIp };
-  } finally {
-    clearTimeout(timeout);
-  }
-};
-
-// ─── URL normalisation ────────────────────────────────────────────────────────
+}
 
 export const normalizePathname = (url) => {
   if (!url) return '/';
