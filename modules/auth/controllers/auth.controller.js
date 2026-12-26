@@ -1,3 +1,4 @@
+import { requestReset, verifyReset, finishReset, verifyResetSchema, finishResetSchema } from '../services/passwordReset.js';
 import { asyncHandler } from '../../../common/errors/asyncHandler.js';
 import { ApiError } from '../../../common/errors/ApiError.js';
 import {
@@ -18,6 +19,23 @@ const parseOrThrow = (schema, body) => {
   }
   return result.data;
 };
+
+export const requestPasswordReset = asyncHandler(async (req,res)=>{
+  const data=await requestReset(parseOrThrow(signupCodeSchema,req.body),req.ip);
+  res.set('Cache-Control','no-store').json({success:true,data});
+});
+
+export const verifyPasswordReset = asyncHandler(async (req,res)=>{
+  const data=await verifyReset(parseOrThrow(verifyResetSchema,req.body),req.ip);
+  res.set('Cache-Control','no-store').json({success:true,data});
+});
+
+export const resetPassword = asyncHandler(async (req,res)=>{
+  const id=await finishReset(parseOrThrow(finishResetSchema,req.body));
+  req.app.locals.disconnectAccount?.(id);
+  clearSessionCookie(res);
+  res.set('Cache-Control','no-store').json({success:true,data:{updated:true}});
+});
 
 export const requestSignupCode = asyncHandler(async (req, res) => {
   const data = await AuthService.requestSignupCode(parseOrThrow(signupCodeSchema, req.body), req.ip);

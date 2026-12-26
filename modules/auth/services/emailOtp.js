@@ -1,6 +1,7 @@
 import { randomBytes, randomInt, scrypt, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
 import mongoose from 'mongoose';
+import { verificationEmail } from '../../../config/emailTemplates.js';
 import { sendEmail } from '../../../config/mail.js';
 import { ApiError } from '../../../common/errors/ApiError.js';
 
@@ -8,7 +9,7 @@ const derive = promisify(scrypt);
 const challenges = () => mongoose.connection.collection('email_challenges');
 const invalid = () => ApiError.forbidden('Invalid or expired code. Request a new code if needed.');
 
-export async function sendCode(id, email) {
+export async function sendCode(id, email, render = verificationEmail) {
   const code = String(randomInt(100000, 1000000));
   const salt = randomBytes(24).toString('hex');
   const digest = (await derive(code, salt, 32)).toString('hex');
@@ -24,8 +25,7 @@ export async function sendCode(id, email) {
     throw error;
   }
   try {
-    await sendEmail(email, 'Verify your SiteIntel email',
-      'Your SiteIntel verification code is ' + code + '. It expires in 10 minutes. Never share this code. If you did not request it, ignore this email.');
+    await sendEmail(email, render(code));
   } catch (error) {
     await challenges().deleteOne({ _id: id, salt });
     throw error;

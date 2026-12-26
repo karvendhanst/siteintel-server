@@ -11,7 +11,7 @@ const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
 
 export const hashToken = (token) => crypto.createHash('sha256').update(token).digest('hex');
 
-const hashPassword = (password) => {
+export const hashPassword = (password) => {
   const salt = crypto.randomBytes(16).toString('hex');
   const derived = crypto.scryptSync(password, salt, 64).toString('hex');
   return `${salt}:${derived}`;
@@ -124,6 +124,11 @@ export class AuthService {
     }
 
     const session = await createSession(user._id);
+    // A reset may have committed between password verification and session creation.
+    if (!await User.exists({_id:user._id,passwordHash:user.passwordHash,status:'active'})) {
+      await AuthService.logout(session.tokenHash);
+      throw ApiError.unauthorized('Sign in again with your current password.');
+    }
     return { user: serializeUser(user), session };
   }
 

@@ -67,6 +67,12 @@ export const isAuth = async (req, _res, next) => {
     }
 
     const token = hashToken(rawToken);
+    // Cached profile data must never authorize a deleted session.
+    const dbSession = await getSessionByToken(token);
+    if (!dbSession) return next(createError(401, 'Invalid or expired session token'));
+    if (dbSession.code === 'EXPIRED_TIME') {
+      return next(createError(401, { code: 'EXPIRED_TIME', message: 'Session expired' }));
+    }
     const cacheKey = `auth_session:${token}`;
 
     try {
@@ -80,14 +86,6 @@ export const isAuth = async (req, _res, next) => {
       }
     } catch {
       // Fall through to DB lookup
-    }
-
-    const dbSession = await getSessionByToken(token);
-    if (!dbSession) {
-      return next(createError(401, 'Invalid or expired session token'));
-    }
-    if (dbSession.code === 'EXPIRED_TIME') {
-      return next(createError(401, { code: 'EXPIRED_TIME', message: 'Session expired' }));
     }
 
     const user = await UserModel.findById(dbSession.userId).lean();

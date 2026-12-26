@@ -1,4 +1,5 @@
 import { startTrial, verifyEmail, trialStatus } from '../services/trials.js';
+import { invoiceFor } from '../services/invoice.js';
 import { paymentHistory } from '../services/history.service.js';
 import { Router } from 'express';
 import isAuth from '../../../middleware/auth.middleware.js';
@@ -18,6 +19,12 @@ router.get('/payments', async (req, res) => {
   const data = await paymentHistory(String(getAuthenticatedOwnerId(req)), req.query.page, req.query.domainId);
   res.set('Cache-Control', 'private, no-store').json({ success: true, data });
 });
+router.get('/payments/:paymentId/invoice', async (req,res)=>{
+  const {paymentId} = req.params;
+  const pdf = await invoiceFor(String(getAuthenticatedOwnerId(req)),paymentId);
+  res.set('Cache-Control','private, no-store').attachment('SiteIntel-Invoice-'+paymentId+'.pdf').send(pdf);
+});
+
 function handle(action) {
   return async (req, res) => {
     if (!req.is('application/json')) throw ApiError.badRequest('Expected JSON.');

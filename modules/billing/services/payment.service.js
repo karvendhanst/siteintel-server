@@ -15,6 +15,8 @@ const orderInput = z.object({
   version: z.number().int().positive(),
   domainIds: z.array(z.string().uuid()).min(1),
   immediate: z.boolean().default(false),
+  expectedAmountPaise: z.number().int().positive().optional(),
+  upgradeFrom: z.string().max(100).optional(),
   requestId: z.string().uuid(),
 }).strict();
 const confirmation = z.object({
@@ -43,6 +45,7 @@ function checkout(order) {
   if (!checkoutEnabled() || order.key !== process.env.RAZORPAY_KEY_ID) {
     throw ApiError.serviceUnavailable('Checkout unavailable.');
   }
+  if (order.upgrade && Date.now() - order.createdAt > 900000) throw ApiError.conflict('Upgrade quote expired. Review the updated total.');
   if (order.state !== 'ready') throw ApiError.conflict('Order is ' + order.state + '.');
   return { mode, key: order.key, order_id: order.providerId, amount: order.product.amountPaise,
     currency: order.product.currency, name: 'SiteIntel', description: order.product.name };
@@ -64,31 +67,70 @@ async function validateSelection(ownerId,{code,version,domainIds}) {
   return product;
 }
 
-export async function previewOrder(ownerId,input) {
-  const selection = parse(orderInput.omit({requestId:true}),input);
-  const product = await validateSelection(ownerId,selection);
+export function upgradeSource(rows, now) {
+  const paid = rows.filter(g => !g.revokedAt && !g.trial && g.code !== 'DOMAIN_TRIAL' &&
+    g.expiresAt > now && (g.features.analytics || g.features.seo));
+  const [source] = paid;
+  if (paid.length === 1 && source.code === 'website_analytics' && source.purchaseId &&
+      source.domainIds.length === 1 && source.startsAt <= now && source.limits.analyticsEvents > 0) return source;
+}
+
+export function upgradeCredit(source, amount, now) {
+  const time = (source.expiresAt - now) / (source.expiresAt - source.startsAt);
+  const events = 1 - (source.used?.analyticsEvents ?? 0) / source.limits.analyticsEvents;
+  return Math.round(amount * Math.max(0, Math.min(1, time, events)));
+}
+
+async function quote(ownerId, selection, product) {
   const now = new Date();
-  const rows = await grants().find({...grantScope(), ownerId,domainIds:selection.domainIds[0],expiresAt:{$gt:now}}).toArray();
-  const startsAt = periodStart(product,rows,now,selection.immediate);
+  const domainIds = selection.domainIds[0];
+  const rows = await grants().find({...grantScope(), ownerId, domainIds, expiresAt:{$gt:now}}).toArray();
+  const source = product.code === 'all_access' && upgradeSource(rows, now);
+  const purchase = source && await orders().findOne({_id:source.purchaseId, ownerId, domainIds,
+    ...grantScope(), state:'paid', refundReview:{$ne:true}, 'product.code':'website_analytics',
+    'product.currency':product.currency});
+  const startsAt = purchase ? now : periodStart(product,rows,now,selection.immediate);
   const expiresAt = product.validityDays ? new Date(+startsAt+product.validityDays*86400000) : null;
-  return {mode:assertPaymentMode(),startsAt,expiresAt,amountPaise:product.amountPaise,currency:product.currency,taxPaise:0};
+  const creditPaise = purchase ? upgradeCredit(source,purchase.product.amountPaise,now) : 0;
+  return {mode:assertPaymentMode(),startsAt,expiresAt,amountPaise:product.amountPaise-creditPaise,
+    ...(purchase && {upgradeFrom:source.purchaseId,creditPaise,listAmountPaise:product.amountPaise,
+      originalAmountPaise:purchase.product.amountPaise,originalExpiresAt:source.expiresAt,
+      originalStartsAt:source.startsAt,remainingEvents:Math.max(0,source.limits.analyticsEvents-(source.used?.analyticsEvents ?? 0)),
+      totalEvents:source.limits.analyticsEvents}),
+    currency:product.currency,taxPaise:0};
+}
+
+export async function previewOrder(ownerId,input) {
+  const selection = parse(orderInput.omit({requestId:true,expectedAmountPaise:true,upgradeFrom:true}),input);
+  return quote(ownerId,selection,await validateSelection(ownerId,selection));
 }
 
 export async function createOrder(ownerId,input) {
   const selection = parse(orderInput,input);
-  const {code,version,domainIds,requestId,immediate} = selection;
-  const product = await validateSelection(ownerId,selection);
+  const {code,version,domainIds,requestId,immediate,expectedAmountPaise,upgradeFrom} = selection;
+  const catalog = await validateSelection(ownerId,selection);
   const _id = createHash('sha256').update(ownerId + ':' + requestId).digest('hex').slice(0, 40);
+  function reuse(existing) {
+    if (!existing || existing.immediate !== immediate || existing.product.code !== code || existing.product.version !== version ||
+        existing.domainIds.join() !== domainIds.join() || existing.upgrade?.upgradeFrom !== upgradeFrom ||
+        (expectedAmountPaise !== undefined && existing.product.amountPaise !== expectedAmountPaise))
+      throw ApiError.conflict('Request ID already used.');
+    return checkout(existing);
+  }
+  const existing = await orders().findOne({_id,ownerId});
+  if (existing) return reuse(existing);
+  const pricing = code === 'all_access' ? await quote(ownerId,selection,catalog) : catalog;
+  if (pricing.upgradeFrom !== upgradeFrom || ((upgradeFrom || expectedAmountPaise !== undefined) &&
+      pricing.amountPaise !== expectedAmountPaise)) throw ApiError.conflict('Price changed. Review the updated total.');
+  const product = upgradeFrom ? {...catalog,amountPaise:pricing.amountPaise,
+    listAmountPaise:catalog.amountPaise,creditPaise:pricing.creditPaise} : catalog;
   const order = { _id, ownerId, product, domainIds, immediate, paymentMode: assertPaymentMode(), key: process.env.RAZORPAY_KEY_ID,
-    state: 'creating', createdAt: new Date() };
+     ...(upgradeFrom && {upgrade:pricing}), state: 'creating', createdAt: new Date() };
   try {
     await orders().insertOne(order);
   } catch (error) {
     if (error.code !== 11000) throw error;
-    const existing = await orders().findOne({ _id, ownerId });
-    if (!existing || existing.immediate !== immediate || existing.product.code !== code || existing.product.version !== version ||
-        existing.domainIds.join() !== domainIds.join()) throw ApiError.conflict('Request ID already used.');
-    return checkout(existing);
+    return reuse(await orders().findOne({_id,ownerId}));
   }
 
   const body = { amount: product.amountPaise, currency: product.currency, receipt: _id, partial_payment: false };
@@ -152,7 +194,7 @@ async function reconcile(order, id, fetched) {
     if (remote.amount_refunded > 0 && state !== 'refunded') {
       await orders().updateOne({_id:order._id},{$set:{refundReview:true,amountRefunded:remote.amount_refunded}},{session});
     }
-    if (current.state === state) return { state: current.state };
+    if (current.state === state) return { state: current.upgradeReview ? 'review' : current.state };
     const now = new Date();
     const _id = 'purchase:' + order._id;
     await orders().updateOne({ _id: order._id }, {
@@ -166,7 +208,19 @@ async function reconcile(order, id, fetched) {
       await mongoose.connection.collection('users').updateOne({_id:new mongoose.Types.ObjectId(ownerId)},
         {$inc:{billingRevision:1}},{session});
       const rows = await grants().find({...grantScope(), ownerId,domainIds:domainIds[0],expiresAt:{$gt:now}}, {session}).toArray();
-      const startsAt = periodStart(current.product,rows,now,current.immediate);
+      if (current.upgrade) {
+        const source = upgradeSource(rows,now);
+        const initiated = remote.created_at ? remote.created_at * 1000 : +now;
+        const valid = source?.purchaseId === current.upgrade.upgradeFrom &&
+          initiated <= +current.createdAt + 900000 &&
+          await orders().findOne({_id:source.purchaseId,ownerId,state:'paid',refundReview:{$ne:true}},{session});
+        if (!valid) {
+          await orders().updateOne({_id:current._id},{$set:{upgradeReview:true,refundReview:true}},{session});
+          return {state:'review'};
+        }
+        await grants().updateOne({_id:source._id},{$set:{revokedAt:now,upgradedBy:current._id}},{session});
+      }
+      const startsAt = current.upgrade ? now : periodStart(current.product,rows,now,current.immediate);
       await grants().insertOne({
         _id, paymentMode, code, name, version, limits, features, ownerId, domainIds, purchaseId:current._id,
         startsAt, expiresAt: validityDays == null ? null : new Date(+startsAt + validityDays * 86400000),
@@ -174,6 +228,13 @@ async function reconcile(order, id, fetched) {
       }, {session});
     } else {
       await grants().updateOne({ _id }, { $set: { revokedAt: now } }, { session });
+      if (current.upgrade && !current.upgradeReview) {
+        const purchaseId = current.upgrade.upgradeFrom;
+        if (await orders().findOne({_id:purchaseId,state:'paid',refundReview:{$ne:true}},{session})) {
+          await grants().updateOne({purchaseId,upgradedBy:current._id},
+            {$unset:{revokedAt:'',upgradedBy:''}},{session});
+        }
+      }
     }
     return { state };
   });

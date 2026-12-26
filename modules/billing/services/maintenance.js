@@ -2,6 +2,7 @@ import { grantScope } from './paymentScope.js';
 import mongoose from 'mongoose';
 import { recoverViews } from './outbox.js';
 import { reconcilePending } from './payment.service.js';
+import { analyticsEmail } from '../../../config/emailTemplates.js';
 import { sendEmail, mailConfigured } from '../../../config/mail.js';
 import { byCode,DAY } from '../catalog.config.js';
 import User from '../../../models/User.model.js';
@@ -26,7 +27,7 @@ export async function ensureIndexes() {
   for (const name of collections) await db(name).createIndex({domainId:1,expiresAt:1});
 }
 
-async function notify(grant,domainId,kind,text) {
+async function notify(grant,domainId,kind,deletion) {
   const id = JSON.stringify([grant._id,domainId,kind]);
   const log = db('billing_notifications');
   const now = new Date();
@@ -39,7 +40,7 @@ async function notify(grant,domainId,kind,text) {
   const claim = await log.updateOne({_id:id,sentAt:null,retryAt:prior?.retryAt||null},
     {$set:{retryAt:new Date(+now+3600000)}},{upsert:!prior});
   if (!claim.modifiedCount && !claim.upsertedCount) return null;
-  await sendEmail(user.email,'SiteIntel Analytics - '+site.host,text);
+  await sendEmail(user.email,analyticsEmail(kind,site.host,grant,deletion));
   await log.updateOne({_id:id},{$set:{sentAt:now}});
   return now;
 }
@@ -54,15 +55,14 @@ async function maintainSite(ownerId,domainId,now,cleanup) {
   if (active.length && email) {
     for (const row of active) {
       const ratio = (row.used.analyticsEvents||0)/row.limits.analyticsEvents;
-      if (ratio>=.8) await notify(row,domainId,ratio>=1?'full':'warning',
-        ratio>=1?'Your event allowance has been used. Review Billing & Usage to resume tracking.':'You have used at least 80% of your event allowance.');
+      if (ratio>=.8) await notify(row,domainId,ratio>=1?'full':'warning');
     }
   }
   if (!cleanup) return;
   if (!active.length) {
     const deletion = +latest.expiresAt+grace;
     if (!email || +now<deletion-7*DAY) return;
-    const sent = await notify(latest,domainId,'expiry','Your analytics access expired. Renew to keep your data. Deletion is scheduled no earlier than '+new Date(Math.max(deletion,+now+7*DAY)).toISOString()+'.');
+    const sent = await notify(latest,domainId,'expiry',new Date(Math.max(deletion,+now+7*DAY)));
     if (!sent || +now<Math.max(deletion,+sent+7*DAY)) return;
   }
   for (const name of collections) {

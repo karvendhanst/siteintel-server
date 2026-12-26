@@ -42,12 +42,6 @@ Production excludes test grants. Older purchaseId grants without a mode are trea
 3. Verify the account and key pair using a read-only provider request. Test signed callbacks, failed payments, duplicate delivery and refunds in staging. The API checks the saved order ID, payment ID, amount in paise, currency and captured state against Razorpay. Full refunds revoke access permanently. Partial refunds leave access intact and set refundReview on the order for manual review.
 4. Verify replica-set transactions and unique providerId/paymentId indexes. Monitor unconfirmed orders, webhook failures, pending captures and refundReview. Investigate an uncertain order before retrying payment. Enable live checkout only after verification.
 
-## Verification
-
-Run npm run test:billing for isolated tests. Run npm run test:local-billing using Node 24+ and MONGOD_PATH pointing to a local MongoDB executable for the disposable replica-set tests. These tests bind only to loopback. They mock DNS records, email delivery and Redis and do not contact a payment provider.
-
-Run npm run build in frontend before npm run test:billing:browser in backend. Set CHROME_PATH if needed. The browser test intercepts requests and uses a simulated checkout.
-
 ## Deploying over an existing installation
 
 Back up the database and stop old writers before upgrading the API and both workers together. Drain pending jobs first. Check for duplicate nonempty paymentId or providerId values before enabling unique indexes. Review any legacy TTL indexes on analytics expiresAt fields before rollout because those indexes can delete data during grace. Preserve orders, grants and outstanding operations. The API reads existing grants and supports prior audit credits without offering legacy products for sale. Existing documents without a retention date are excluded from automated deletion.

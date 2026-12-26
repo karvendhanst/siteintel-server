@@ -28,10 +28,10 @@ export function mailTransport() {
   return transport;
 }
 
-export async function sendEmail(to, subject, text) {
+export async function sendEmail(to, {subject, text, html, attachments}) {
   const client = mailTransport();
   try {
-    const result = await client.sendMail({ from: process.env.SMTP_FROM, to, subject, text });
+    const result = await client.sendMail({ from: process.env.SMTP_FROM, to, subject, text, html, attachments });
     if (!result.accepted?.length) throw Error('Recipient rejected');
   } catch (error) {
     console.error('[smtp] Delivery failed', error.code || 'REJECTED', error.responseCode);

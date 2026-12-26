@@ -137,6 +137,8 @@ const io = new SocketIOServer(httpServer, {
 });
 const analyticsNamespace = io.of('/analytics');
 analyticsNamespace.use(authenticateSocket);
+analyticsNamespace.on('connection',socket=>socket.join('account:'+socket.user.userId));
+app.locals.disconnectAccount = id => analyticsNamespace.in('account:'+id).disconnectSockets(true);
 
 const webLiveSocket = registerWebLiveSocket(analyticsNamespace);
 
