@@ -44,8 +44,7 @@ test('fresh signup, website, independent trials, audit recovery and account isol
   app.use('/products',pricing);
   const encryptionKey = Buffer.alloc(32,7);
   Object.assign(process.env,{SEO_ENABLED:'true',GOOGLE_GSC_CLIENT_ID:'fixture',GOOGLE_GSC_CLIENT_SECRET:'fixture',
-    SEO_TOKEN_ENCRYPTION_KEY:encryptionKey.toString('base64'),SEO_FRONTEND_ORIGIN:'https://example.test',
-    GOOGLE_GSC_REDIRECT_URI:'https://example.test/v1/seo/oauth2callback'});
+    SEO_TOKEN_ENCRYPTION_KEY:encryptionKey.toString('base64'),SEO_FRONTEND_ORIGIN:'https://example.test'});
   const {default:seo}=await import('../seo/routes.js');
   app.use('/seo',seo);
   app.use(errorHandler);

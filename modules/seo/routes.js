@@ -9,15 +9,33 @@ import { google, performance, seal, open, ReportError } from './google.js';
 
 const router = express.Router();
 const connection = mongoose.model('SearchConsoleConnection', new mongoose.Schema({
-  _id: String, credential: String, state: { type: String, index: true, sparse: true }, challenge: String, expires: Date
+  _id: String, credential: String, state: { type: String, index: true, sparse: true }, challenge: String, expires: Date,
+  frontendOrigin: String, redirectUri: String
 }, { timestamps: true }));
 const { GOOGLE_GSC_CLIENT_ID: client_id, GOOGLE_GSC_CLIENT_SECRET: client_secret,
-  GOOGLE_GSC_REDIRECT_URI: redirect_uri, SEO_FRONTEND_ORIGIN: origin } = process.env;
+  SEO_FRONTEND_ORIGIN } = process.env;
+function parseFrontendOrigins(value = '') {
+  const origins = new Set();
+  for (const entry of value.split(',')) {
+    const candidate = entry.trim();
+    if (!candidate) continue;
+    let parsed;
+    try { parsed = new URL(candidate); }
+    catch { throw new Error('SEO_FRONTEND_ORIGIN must contain valid origins.'); }
+    if (!['http:', 'https:'].includes(parsed.protocol) || parsed.username || parsed.password ||
+        parsed.pathname !== '/' || parsed.search || parsed.hash)
+      throw new Error('SEO_FRONTEND_ORIGIN must contain only HTTP(S) origins without paths.');
+    origins.add(parsed.origin);
+  }
+  return [...origins];
+}
+const frontendOrigins = parseFrontendOrigins(SEO_FRONTEND_ORIGIN);
 const key = Buffer.from(process.env.SEO_TOKEN_ENCRYPTION_KEY || '', 'base64');
 const random = () => randomBytes(32).toString('base64url');
 const digest = value => createHash('sha256').update(value).digest('base64url');
-const cookie = { httpOnly: true, sameSite: 'lax', secure: redirect_uri?.startsWith('https://'),
-  path: '/v1/seo/oauth2callback' };
+const callbackUri = origin => new URL('/v1/seo/oauth2callback', origin).href;
+const cookie = origin => ({ httpOnly: true, sameSite: 'lax', secure: origin.startsWith('https://'),
+  path: '/v1/seo/oauth2callback' });
 const exchange = params => google('https://oauth2.googleapis.com/token', {
   method: 'POST', body: new URLSearchParams({ client_id, client_secret, ...params })
 });
@@ -45,13 +63,15 @@ function accessToken(record) {
 
 router.use((req, res, next) => {
   res.set({ 'Cache-Control': 'private, no-store', 'Referrer-Policy': 'no-referrer' });
-  if (process.env.SEO_ENABLED === 'false' || !client_id || !client_secret || !redirect_uri || !origin || key.length !== 32)
+  if (process.env.SEO_ENABLED === 'false' || !client_id || !client_secret || !frontendOrigins.length || key.length !== 32)
     return res.status(503).json({ message: 'Search Console integration is unavailable. Check server configuration.' });
   next();
 });
 
 router.get('/oauth2callback', async (req, res) => {
-  const finish = status => res.redirect(new URL('/seo-reports?google=' + status, origin).href);
+  const finish = (status, origin = frontendOrigins[0]) =>
+    res.redirect(new URL('/seo-reports?google=' + status, origin).href);
+  let returnOrigin = frontendOrigins[0];
   const verifier = req.cookies?.seo_verifier;
   const { state, code, error } = req.query;
   if (!verifier || typeof state !== 'string' || !/^[\w-]{43}$/.test(state)) return finish('expired');
@@ -59,16 +79,20 @@ router.get('/oauth2callback', async (req, res) => {
     const pending = await connection.findOneAndUpdate(
       { state, challenge: digest(verifier), expires: { $gt: new Date() } },
       { $unset: { challenge: 1, expires: 1 } });
-    if (!pending) return finish('expired');
-    res.clearCookie('seo_verifier', cookie);
-    if (error || typeof code !== 'string') return finish('cancelled');
-    const tokens = await exchange({ code, code_verifier: verifier, redirect_uri, grant_type: 'authorization_code' });
-    if (!tokens.refresh_token) return finish('failed');
+    if (!pending || !frontendOrigins.includes(pending.frontendOrigin) ||
+        pending.redirectUri !== callbackUri(pending.frontendOrigin)) return finish('expired');
+    returnOrigin = pending.frontendOrigin;
+    res.clearCookie('seo_verifier', cookie(pending.frontendOrigin));
+    if (error || typeof code !== 'string') return finish('cancelled', pending.frontendOrigin);
+    const tokens = await exchange({
+      code, code_verifier: verifier, redirect_uri: pending.redirectUri, grant_type: 'authorization_code'
+    });
+    if (!tokens.refresh_token) return finish('failed', pending.frontendOrigin);
     const result = await connection.updateOne({ _id: pending._id, state },
       { $set: { credential: seal(pending._id, tokens.refresh_token, key) }, $unset: { state: 1 } });
-    return finish(result.matchedCount ? 'connected' : 'expired');
+    return finish(result.matchedCount ? 'connected' : 'expired', pending.frontendOrigin);
   } catch {
-    return finish('failed');
+    return finish('failed', returnOrigin);
   }
 });
 
@@ -76,7 +100,7 @@ router.use(isAuth);
 const limits = new Map();
 setInterval(() => limits.clear(), 60000).unref();
 router.use((req, res, next) => {
-  if (req.method !== 'GET' && req.headers.origin && req.headers.origin !== new URL(origin).origin)
+  if (req.method !== 'GET' && req.headers.origin && !frontendOrigins.includes(req.headers.origin))
     return res.sendStatus(403);
   req.owner = String(req.user.userId);
   const count = (limits.get(req.owner) || 0) + 1;
@@ -86,14 +110,17 @@ router.use((req, res, next) => {
 });
 
 router.post('/connect', async (req, res) => {
+  const frontendOrigin = req.get('origin');
+  if (!frontendOrigins.includes(frontendOrigin)) return res.sendStatus(403);
+  const redirectUri = callbackUri(frontendOrigin);
   const state = random();
   const verifier = random();
   const challenge = digest(verifier);
   await connection.updateOne({ _id: req.owner }, { $set: {
-    state, challenge, expires: new Date(Date.now() + 600000)
+    state, challenge, expires: new Date(Date.now() + 600000), frontendOrigin, redirectUri
   } }, { upsert: true });
-  res.cookie('seo_verifier', verifier, { ...cookie, maxAge: 600000 });
-  const params = new URLSearchParams({ client_id, redirect_uri, state, response_type: 'code',
+  res.cookie('seo_verifier', verifier, { ...cookie(frontendOrigin), maxAge: 600000 });
+  const params = new URLSearchParams({ client_id, redirect_uri: redirectUri, state, response_type: 'code',
     scope: 'https://www.googleapis.com/auth/webmasters.readonly', access_type: 'offline',
     prompt: 'consent select_account', code_challenge: challenge, code_challenge_method: 'S256' });
   res.json({ url: 'https://accounts.google.com/o/oauth2/v2/auth?' + params });

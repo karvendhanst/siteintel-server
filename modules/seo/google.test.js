@@ -23,7 +23,7 @@ test('only supported dates, dimensions and offsets reach Google', () => {
 
 test('consent, replay protection, scoped reports and disconnect', async t => {
   Object.assign(process.env, { GOOGLE_GSC_CLIENT_ID: 'test', GOOGLE_GSC_CLIENT_SECRET: 'test',
-    GOOGLE_GSC_REDIRECT_URI: 'http://localhost/v1/seo/oauth2callback', SEO_FRONTEND_ORIGIN: 'http://localhost',
+    SEO_FRONTEND_ORIGIN: 'http://localhost, http://app.example.test',
     SEO_TOKEN_ENCRYPTION_KEY: randomBytes(32).toString('base64'), SEO_ENABLED: 'true' });
   const { default: routes, matchesHost } = await import('./routes.js');
   const { redisClient } = await import('../../config/redis.js');
@@ -69,24 +69,32 @@ test('consent, replay protection, scoped reports and disconnect', async t => {
   t.after(() => server.close());
   await new Promise(resolve => server.once('listening', resolve));
   const request = global.fetch;
-  const call = (path, method, body, cookie = 'wa_session_token=test') =>
+  const call = (path, method, body, cookie = 'wa_session_token=test', origin = 'http://localhost') =>
     request('http://127.0.0.1:' + server.address().port + '/v1/seo/' + path, {
-      redirect: 'manual', method, headers: { cookie, 'Content-Type': 'application/json' }, body: JSON.stringify(body)
+      redirect: 'manual', method, headers: { cookie, origin, 'Content-Type': 'application/json' }, body: JSON.stringify(body)
     });
   t.mock.method(global, 'fetch', async (url, options) => {
-    if (url.endsWith('/token')) return Response.json(options.body.has('code')
-      ? { refresh_token: 'fake-refresh' } : { access_token: 'fake-access', expires_in: 3600 });
+    if (url.endsWith('/token')) {
+      if (options.body.has('code')) {
+        assert.equal(options.body.get('redirect_uri'), 'http://app.example.test/v1/seo/oauth2callback');
+        return Response.json({ refresh_token: 'fake-refresh' });
+      }
+      return Response.json({ access_token: 'fake-access', expires_in: 3600 });
+    }
     assert.equal(options.headers.Authorization, 'Bearer fake-access');
     if (url.endsWith('/sites')) return Response.json({siteEntry:[{siteUrl:'sc-domain:example.org'},{siteUrl:'sc-domain:another.org'}]});
     assert.ok(url.endsWith('/sites/sc-domain%3Aexample.org/searchAnalytics/query'));
     return Response.json({ rows: [{ clicks: 4 }] });
   });
-  const connect = await call('connect', 'POST', {});
+  assert.equal((await call('connect', 'POST', {}, 'wa_session_token=test', 'http://untrusted.example')).status, 403);
+  const connect = await call('connect', 'POST', {}, 'wa_session_token=test', 'http://app.example.test');
+  const authUrl = new URL((await connect.json()).url);
+  assert.equal(authUrl.searchParams.get('redirect_uri'), 'http://app.example.test/v1/seo/oauth2callback');
   const cookie = connect.headers.get('set-cookie').split(';')[0];
-  const callback = 'oauth2callback?code=fake&state=' + new URL((await connect.json()).url).searchParams.get('state');
+  const callback = 'oauth2callback?code=fake&state=' + authUrl.searchParams.get('state');
   const finish = async value => (await call(callback, 'GET', undefined, value)).headers.get('location');
   assert.match(await finish('seo_verifier=wrong'), /expired/);
-  assert.match(await finish(cookie), /connected/);
+  assert.match(await finish(cookie), /^http:\/\/app\.example\.test\/seo-reports\?google=connected$/);
   assert.match(await finish(cookie), /expired/);
   assert.notEqual(row.credential, 'fake-refresh');
   const report = { domainId:'site', kind: 'performance', site: 'sc-domain:example.org', dimension: 'summary',

@@ -31,8 +31,8 @@ test('renewal preserves periods and allows early activation only on exhaustion',
 test('combined checkout requires configured SEO and explicit live enablement',async()=>{
   const env={NODE_ENV:'test',RAZORPAY_MODE:'test',RAZORPAY_KEY_ID:'rzp_test_fixture',
     RAZORPAY_KEY_SECRET:'fixture-api',RAZORPAY_WEBHOOK_SECRET:'fixture-hook',RAZORPAY_CHECKOUT_ENABLED:'true',
-    GOOGLE_GSC_CLIENT_ID:'fixture',GOOGLE_GSC_CLIENT_SECRET:'fixture',GOOGLE_GSC_REDIRECT_URI:'https://app.example/callback',
-    SEO_FRONTEND_ORIGIN:'https://app.example',SEO_TOKEN_ENCRYPTION_KEY:Buffer.alloc(32).toString('base64')};
+    GOOGLE_GSC_CLIENT_ID:'fixture',GOOGLE_GSC_CLIENT_SECRET:'fixture',
+    SEO_FRONTEND_ORIGIN:'https://app.example,https://www.example',SEO_TOKEN_ENCRYPTION_KEY:Buffer.alloc(32).toString('base64')};
   const bundle=async config=>(await listProducts('all_access',config))[0];
   const offer=await bundle(env);
   assert.equal(offer.checkoutEnabled,true);

@@ -5,7 +5,7 @@ function bundleEnabled(env) {
   const enabled = env.ALL_ACCESS_ENABLED === 'true' ||
     (env.ALL_ACCESS_ENABLED == null && env.RAZORPAY_MODE === 'test' && env.NODE_ENV !== 'production');
   return Boolean(enabled && env.SEO_ENABLED !== 'false' && env.GOOGLE_GSC_CLIENT_ID &&
-    env.GOOGLE_GSC_CLIENT_SECRET && env.GOOGLE_GSC_REDIRECT_URI && env.SEO_FRONTEND_ORIGIN &&
+    env.GOOGLE_GSC_CLIENT_SECRET && env.SEO_FRONTEND_ORIGIN &&
     Buffer.from(env.SEO_TOKEN_ENCRYPTION_KEY || '', 'base64').length === 32);
 }
 
