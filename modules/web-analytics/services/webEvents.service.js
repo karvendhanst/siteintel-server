@@ -57,7 +57,7 @@ export const requireWebsite = async (req, domainId) => {
   if (!website) throw ApiError.forbidden('Website access denied');
   return {
     website,
-    policy: await analyticsPolicy(website.domainId, ownerId),
+    policy: await analyticsPolicy(website.domainId, ownerId,null,req.method==='GET'?'history':'collect'),
     ownerId: String(ownerId),
     userId: req.user?.userId ? String(req.user.userId) : null,
   };

@@ -17,9 +17,9 @@ export async function acceptView(ownerId, payload) {
     throw ApiError.badRequest('Invalid page times.');
   try {
     await mongoose.connection.transaction(async session => {
-      const policy = await analyticsPolicy(domainId,ownerId,session);
-      if (entry < policy.since) throw ApiError.badRequest('Outside history window.');
       if (await jobs().findOne({_id},{session})) return;
+      const policy = await analyticsPolicy(domainId,ownerId,session,'ingest');
+      if (entry < policy.since) throw ApiError.badRequest('Outside history window.');
       const charge = await debit(ownerId,domainId,'analyticsPageviews',session);
       await jobs().insertOne({_id,...charge,domainId,ownerId,payload,attempts:0,nextAt:now,
         expiresAt:new Date(+entry+policy.days*DAY),createdAt:now},{session});

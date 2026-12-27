@@ -34,6 +34,7 @@ export const siteAuditConfig = {
 
   audit: {
     minPages: 1,
+    maxDepth: Math.max(0,int(10)),
     defaultMaxPages: int(100),
     maxPagesLimit: int(1_000),
     crawlConcurrency: int(3),

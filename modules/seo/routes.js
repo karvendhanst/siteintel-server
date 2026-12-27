@@ -1,5 +1,4 @@
-import { grantScope } from '../billing/services/paymentScope.js';
-﻿import { verifiedDomain, activateTrial, trialStatus } from '../billing/services/trials.js';
+import { verifiedDomain } from '../billing/services/trials.js';
 import { byCode, DAY } from '../billing/catalog.config.js';
 import express from 'express';
 import mongoose from 'mongoose';
@@ -138,7 +137,6 @@ router.get('/connection', async (req, res) => {
 });
 
 const sites = 'https://www.googleapis.com/webmasters/v3/sites';
-const snapshots = () => mongoose.connection.collection('seo_snapshots');
 const product = byCode.seo_reports;
 const day = days => new Intl.DateTimeFormat('sv-SE', { timeZone:'America/Los_Angeles' })
   .format(new Date(Date.now() - days * DAY));
@@ -152,14 +150,6 @@ export function matchesHost(property, host) {
   } catch { return false; }
 }
 
-async function seoGrant(ownerId, domainId) {
-  const now = new Date();
-  return mongoose.connection.collection('billing_grants').findOne({
-    ...grantScope(), ownerId, domainIds: domainId, 'features.seo': true, revokedAt:null,
-    startsAt:{$lte:now}, expiresAt:{$gt:now}
-  }, {sort:{trial:1}});
-}
-
 async function properties(headers,host) {
   const data = await google(sites,{headers});
   return (data.siteEntry || []).filter(s=>s.permissionLevel!=='siteUnverifiedUser' && matchesHost(s.siteUrl,host))
@@ -169,57 +159,9 @@ async function properties(headers,host) {
 router.get('/access', async (req,res)=>{
   const {domainId} = req.query;
   await verifiedDomain(req.owner,domainId);
-  const grant = await seoGrant(req.owner,domainId);
-  const status = await trialStatus(req.owner);
-  const snapshot = grant?.trial && await snapshots().findOne({_id:grant._id,ownerId:req.owner,domainId});
-  res.json({
-    eligible: !status.used.includes(product.code), emailVerified: status.emailVerified,
-    trial: product.trial, active: !!grant, expiresAt:grant?.expiresAt,
-    snapshot: snapshot && {site:snapshot.site, startDate:snapshot.startDate,endDate:snapshot.endDate,rows:snapshot.rows}
-  });
+  res.json({active:true,status:'FREE',expiresAt:null,limits:product.limits});
 });
 
-router.post('/trial', async (req,res)=>{
-  const {domainId,site} = req.body || {};
-  const owner = req.owner;
-  const domain = await verifiedDomain(owner,domainId);
-  if (!matchesHost(site,domain.host)) throw new ReportError(403,'Choose a property for this website.');
-  const status = await trialStatus(owner);
-  if (!status.emailVerified || status.used.includes(product.code) || await seoGrant(owner,domainId))
-    throw new ReportError(409,'This trial is unavailable.');
-  const record = await connection.findById(owner).lean();
-  if (!record?.credential) throw new ReportError(409,'Connect Google first.');
-  const lock = 'seo-sync:'+owner;
-  const nonce = random();
-  const leases = mongoose.connection.collection('seo_sync_locks');
-  try {
-    await leases.updateOne({_id:lock,until:{$lte:new Date()}},
-      {$set:{nonce,until:new Date(Date.now()+180000)}},{upsert:true});
-  } catch (error) {
-    if (error.code===11000) throw new ReportError(409,'A synchronization is already running.');
-    throw error;
-  }
-  try {
-    const headers = {Authorization:'Bearer '+await accessToken(record),'Content-Type':'application/json'};
-    if (!(await properties(headers,domain.host)).includes(site)) throw new ReportError(403,'Google has not authorized this property.');
-    const endDate = day(3), startDate = day(2+product.trial.historyDays);
-    const rows = {};
-    for (const dimension of ['summary','date','query','page','country','device','searchAppearance']) {
-      const query = performance({startDate,endDate,type:'web',dimension});
-      const result = await google(sites+'/'+encodeURIComponent(site)+'/searchAnalytics/query',
-        {method:'POST',headers,body:JSON.stringify(query)});
-      rows[dimension] = result.rows || [];
-    }
-    await mongoose.connection.transaction(async session=>{
-      if (!await connection.exists({_id:owner,credential:record.credential}).session(session))
-        throw new ReportError(409,'Google connection changed. Please retry.');
-      const grant = await activateTrial(owner,domainId,product.code,session);
-      await snapshots().insertOne({_id:grant._id,ownerId:owner,domainId,site,startDate,endDate,rows,
-        expiresAt:new Date(+grant.expiresAt+product.limits.seoGraceDays*DAY)},{session});
-    });
-    res.json({success:true});
-  } finally { await leases.deleteOne({_id:lock,nonce}); }
-});
 router.post('/reports', async (req, res) => {
   const body = req.body || {};
   const { site, kind, inspectionUrl } = body;
@@ -235,11 +177,9 @@ router.post('/reports', async (req, res) => {
     const headers = {Authorization:'Bearer '+await accessToken(record)};
     return res.json(await properties(headers,domain.host));
   }
-  const grant = await seoGrant(req.owner,body.domainId);
-  if (!grant || grant.trial) throw new ReportError(402,'Use your active SEO report snapshot or activate paid access.');
   if (!matchesHost(site,domain.host) || (inspectionUrl && !matchesHost(inspectionUrl,domain.host)))
     throw new ReportError(403,'Select a property for this website.');
-  if (query && (query.startDate < day(grant.limits.historyDays-1) || query.endDate > day(0)))
+  if (query && (query.startDate < day(product.limits.historyDays-1) || query.endDate > day(0)))
     throw new ReportError(400,'Choose dates within your SEO history window.');
   const headers = {Authorization:'Bearer '+await accessToken(record),'Content-Type':'application/json'};
   if (!(await properties(headers,domain.host)).includes(site)) throw new ReportError(403,'Property unavailable.');

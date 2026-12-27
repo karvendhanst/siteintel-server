@@ -15,7 +15,10 @@ const collections = ['analytics_events','analytics_pagevisits','analytics_sessio
 const grace = byCode.website_analytics.limits.graceDays*DAY;
 
 export async function ensureIndexes() {
+  await db('analytics_domains').createIndex({host:1,verificationStatus:1,isActive:1});
   await db('billing_grants').createIndex({ownerId:1,domainIds:1,expiresAt:1});
+  await db('billing_grants').createIndex({purchaseId:1},{sparse:true});
+  await db('billing_trial_hosts').createIndex({trialId:1});
   await db('billing_orders').createIndex({providerId:1},{unique:true,partialFilterExpression:{providerId:{$type:'string'}}});
   await db('billing_orders').createIndex({paymentId:1},{unique:true,partialFilterExpression:{paymentId:{$type:'string'}}});
   await db('billing_orders').createIndex({state:1,checkedAt:1,createdAt:1});
@@ -54,7 +57,8 @@ async function maintainSite(ownerId,domainId,now,cleanup) {
   const email = mailConfigured();
   if (active.length && email) {
     for (const row of active) {
-      const ratio = (row.used.analyticsEvents||0)/row.limits.analyticsEvents;
+      const meter = row.limits.analyticsPageviews ? 'analyticsPageviews' : 'analyticsEvents';
+      const ratio = (row.used[meter]||0)/row.limits[meter];
       if (ratio>=.8) await notify(row,domainId,ratio>=1?'full':'warning');
     }
   }

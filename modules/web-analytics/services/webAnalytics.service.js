@@ -167,7 +167,13 @@ export const buildBreakdown = async (query, { exportAll = false } = {}) => {
   let result;
   if (dimension.scope === 'session') {
     if (page.sort === 'timeOnPage') page.sort = 'visitors';
-    result = await WebAnalyticsRepository.getSessionBreakdown(await sessionMatchFor(query, range), {
+    const match = await sessionMatchFor(query, range);
+    // Exclude unresolved geography before grouping and pagination, never from visit totals.
+    const place = ['country','region','city'].includes(query.dimension);
+    const scoped = place ? { $and:[match,{[dimension.field]:{
+      $nin:[null,'','Unknown','Localhost','(none)']
+    }}] } : match;
+    result = await WebAnalyticsRepository.getSessionBreakdown(scoped, {
       valueExpr: await dimensionExpr(query, query.dimension),
       codeField: dimension.codeField,
       parents: dimension.parents,

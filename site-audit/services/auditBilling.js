@@ -12,7 +12,10 @@ export async function createReservedAudit(audit) {
     meter:audit.standaloneReport?'lighthouseRuns':'auditRuns', pages:audit.config.maxPages,
     trial:audit.trial, productCode:audit.legacyCode,
   }, async (session, grant) => {
-    if (!audit.legacyCode && audit.config.lighthouse.maxPages > grant.limits.lighthouseRuns) throw new ApiError(402,'AUDIT_CREDIT_REQUIRED');
+    if (!audit.legacyCode) {
+      audit.config.lighthouse.maxPages = Math.min(audit.config.lighthouse.maxPages, grant.limits.lighthouseRuns);
+      audit.reportDays = grant.limits.reportDays;
+    }
     await Audit.create([{ ...audit, billingPending: true }], { session });
   });
   if (result.duplicate) throw ApiError.conflict('This audit has already been reserved.');

@@ -1,3 +1,4 @@
+import { siteAuditConfig } from '../../config/siteAudit.config.js';
 import zlib from 'node:zlib';
 import mongoose from 'mongoose';
 import { lighthouseReportBucket } from '../../models/siteAudit.models.js';
@@ -325,12 +326,13 @@ export async function persistCrawledBatch({
   const discovered = new Map();
   for (const page of pages) {
     const depth = depthByUrl.get(page.url) ?? null;
-    const childDepth = depth === null ? null : depth + 1;
+    const childDepth = (depth ?? 0) + 1;
     const targets = [];
     for (const link of page.links) {
       if (!link.isInternal) continue;
       if (targets.length < MAX_STORED_LINKS_PER_PAGE) targets.push(link.targetUrl);
       if (
+        childDepth <= siteAuditConfig.audit.maxDepth &&
         discovered.size < MAX_DISCOVERED_PER_BATCH &&
         !discovered.has(link.targetUrl) &&
         shouldQueue(link.targetUrl, origin, robots)

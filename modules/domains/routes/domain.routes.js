@@ -1,5 +1,5 @@
 import express from 'express';
-import { getAccess } from '../../billing/services/access.service.js';
+import { getAccess, productStates } from '../../billing/services/access.service.js';
 import { getAuthenticatedOwnerId } from '../../analytics-core/ownership.js';
 import isAuth from '../../../middleware/auth.middleware.js';
 import { redisClient } from '../../../config/redis.js';
@@ -47,7 +47,7 @@ router.get('/:domainId', getDomain);
 router.get('/:domainId/access', async (req, res, next) => {
   try {
     const data = await getAccess(String(getAuthenticatedOwnerId(req)), req.params.domainId);
-    res.set('Cache-Control', 'private, no-store').json({ success: true, data, enforceAudits: true,
+    res.set('Cache-Control', 'private, no-store').json({ success: true, data, products:productStates(data), enforceAudits: true,
       enforceAnalytics: true,
       enforceLighthouse: true });
   } catch (error) {

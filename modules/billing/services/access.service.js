@@ -1,3 +1,4 @@
+import { byCode } from '../catalog.config.js';
 import { grantScope } from './paymentScope.js';
 import mongoose from 'mongoose';
 import { ApiError } from '../../../common/errors/ApiError.js';
@@ -11,14 +12,27 @@ const meters = new Map([
 ]);
 
 export function describeAccess(grant, now) {
-  const { code, name, startsAt, expiresAt, limits, features, used } = grant;
+  const { code, name, startsAt, expiresAt, limits, features, used = {} } = grant;
   const active = !grant.revokedAt && startsAt <= now && (!expiresAt || expiresAt > now);
   const remaining = {};
   for (const [meter, feature] of meters) {
     remaining[meter] = active && features[feature] ? Math.max(0, (limits[meter] ?? 0) - (used[meter] ?? 0)) : 0;
   }
   const auditSlots = remaining.auditRuns ? Math.max(0, limits.concurrentAudits - (used.concurrentAudits ?? 0)) : 0;
-  return { trial: !!grant.trial, code, name, startsAt, expiresAt, active, auditSlots, revoked: Boolean(grant.revokedAt), websiteCount: grant.domainIds.length, limits, features, remaining };
+  const meter = features.analytics ? (limits.analyticsPageviews ? 'analyticsPageviews' : 'analyticsEvents') : 'auditRuns';
+  const status = grant.revokedAt ? 'REVOKED' : startsAt > now ? 'SCHEDULED' :
+    !active ? (grant.trial ? 'TRIAL_EXPIRED' : 'EXPIRED') :
+    limits[meter] && !remaining[meter] ? 'LIMIT_REACHED' : grant.trial ? 'TRIAL_ACTIVE' : 'ACTIVE';
+  return { status, used, version:grant.version, productKey:grant.productKey || code, trial: !!grant.trial, code, name, startsAt, expiresAt, active, auditSlots, revoked: Boolean(grant.revokedAt), websiteCount: grant.domainIds.length, limits, features, remaining };
+}
+
+export function productStates(rows) {
+  function state(feature) {
+    const grants = rows.filter(g=>g.features[feature]);
+    return grants.find(g=>g.active && g.status!=='LIMIT_REACHED')?.status ||
+      grants.find(g=>g.active)?.status || grants[0]?.status || 'NOT_PURCHASED';
+  }
+  return {website_analytics:state('analytics'),site_audit:state('siteAudit'),seo_reports:'FREE'};
 }
 
 export async function getAccess(ownerId, domainId) {
@@ -78,6 +92,7 @@ export async function reserveUsage({ ownerId, domainId, operationId, meter, amou
         if (!lock.modifiedCount) throw ApiError.conflict('Audit capacity reached. Try again shortly.');
       }
       if (trial) {
+        if (pages > byCode.site_audit.trial.pagesPerAudit) throw ApiError.badRequest('Trial page limit exceeded.');
         const row = await activateTrial(ownerId,domainId,'site_audit',session);
         filter._id = row._id;
         // The new trial starts after the initial reservation filter was built.
@@ -88,7 +103,7 @@ export async function reserveUsage({ ownerId, domainId, operationId, meter, amou
     if (meter === 'auditRuns') increments['used.concurrentAudits'] = 1;
     const expiring = meter === 'auditRuns' && await grants().findOne({...filter,expiresAt:{$gt:new Date()}},{session});
     if (expiring) filter.expiresAt = {$gt:new Date()};
-    const grant = await grants().findOneAndUpdate(filter, { $inc: increments }, {
+    const grant = await grants().findOneAndUpdate(filter, { $inc: increments, $currentDate:{updatedAt:true} }, {
       session, sort: { expiresAt: 1, _id: 1 }, returnDocument: 'after', includeResultMetadata: false,
     });
     if (!grant) throw new ApiError(402, meter === 'auditRuns'
@@ -123,6 +138,7 @@ export async function settleUsage(ownerId, operationId, state, onSettlement) {
     if (op.meter === 'auditRuns') {
       await mongoose.connection.collection('billing_slots').updateMany({_id:{$in:['global',ownerId]},count:{$gt:0}},{$inc:{count:-1}},{session});
       if (op.trialId && state === 'released') {
+        await mongoose.connection.collection('billing_trial_hosts').deleteOne({trialId:op.trialId},{session});
         await mongoose.connection.collection('billing_trials').deleteOne({_id:op.trialId},{session});
         await grants().deleteOne({_id:op.grantId},{session});
         return true;
@@ -130,7 +146,7 @@ export async function settleUsage(ownerId, operationId, state, onSettlement) {
     }
     const changes = settlementChanges(op, state);
     if (Object.keys(changes).length) {
-      const result = await grants().updateOne({ _id: op.grantId }, { $inc: changes }, { session });
+      const result = await grants().updateOne({ _id: op.grantId }, { $inc: changes, $currentDate:{updatedAt:true} }, { session });
       if (!result.matchedCount) throw ApiError.internal('Missing access grant.');
     }
     return true;

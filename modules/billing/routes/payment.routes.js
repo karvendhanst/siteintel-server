@@ -6,7 +6,7 @@ import isAuth from '../../../middleware/auth.middleware.js';
 import { redisClient } from '../../../config/redis.js';
 import { ApiError } from '../../../common/errors/ApiError.js';
 import { getAuthenticatedOwnerId } from '../../analytics-core/ownership.js';
-import { previewOrder, createOrder, verifyCheckout, processWebhook } from '../services/payment.service.js';
+import { dismissCheckout, previewOrder, createOrder, verifyCheckout, processWebhook } from '../services/payment.service.js';
 
 export async function webhook(req, res) {
   await processWebhook(req.body, req.get('x-razorpay-signature'));
@@ -43,11 +43,12 @@ function handle(action) {
   };
 }
 router.get('/trials', async (req,res) => {
-  res.set('Cache-Control','private, no-store').json({success:true,data:await trialStatus(String(getAuthenticatedOwnerId(req)))});
+  res.set('Cache-Control','private, no-store').json({success:true,data:await trialStatus(String(getAuthenticatedOwnerId(req)),req.query.domainId)});
 });
 router.post('/trials',handle(startTrial));
 router.post('/email',handle(verifyEmail));
 router.post('/checkout-preview',handle(previewOrder));
 router.post('/orders', handle(createOrder));
+router.post('/dismiss',handle(dismissCheckout));
 router.post('/verify', handle(verifyCheckout));
 export default router;

@@ -31,7 +31,7 @@ export const listKeyEvents = asyncHandler(async (req, res) => {
   const windows = await Promise.all(domainIds.map(async domainId => {
     let policy;
     try {
-      policy = await analyticsPolicy(domainId, getAuthenticatedOwnerId(req));
+      policy = await analyticsPolicy(domainId, getAuthenticatedOwnerId(req),null,'history');
     } catch (error) {
       if (error.statusCode === 402) return null;
       throw error;
@@ -65,6 +65,7 @@ export const upsertKeyEvent = asyncHandler(async (req, res) => {
   if (!eventName || !EVENT_NAME.test(eventName)) {
     return res.status(400).json({ success: false, message: 'A valid eventName is required' });
   }
+  await analyticsPolicy(domainId,getAuthenticatedOwnerId(req));
   const userId = req.user?.userId ? String(req.user.userId) : null;
   const data =
     req.body?.isKeyEvent === false
@@ -80,6 +81,7 @@ export const disableKeyEvent = asyncHandler(async (req, res) => {
   if (!(await allowedDomainIds(req)).includes(domainId)) {
     return res.status(403).json({ success: false, message: 'Website is not accessible' });
   }
+  await analyticsPolicy(domainId,getAuthenticatedOwnerId(req));
   const userId = req.user?.userId ? String(req.user.userId) : null;
   const data = await unmarkConversion({ domainId, eventName, userId });
   await bumpWebDataVersion(domainId);

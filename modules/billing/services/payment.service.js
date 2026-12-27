@@ -75,28 +75,14 @@ export function upgradeSource(rows, now) {
       source.domainIds.length === 1 && source.startsAt <= now && source.limits.analyticsEvents > 0) return source;
 }
 
-export function upgradeCredit(source, amount, now) {
-  const time = (source.expiresAt - now) / (source.expiresAt - source.startsAt);
-  const events = 1 - (source.used?.analyticsEvents ?? 0) / source.limits.analyticsEvents;
-  return Math.round(amount * Math.max(0, Math.min(1, time, events)));
-}
-
 async function quote(ownerId, selection, product) {
   const now = new Date();
   const domainIds = selection.domainIds[0];
   const rows = await grants().find({...grantScope(), ownerId, domainIds, expiresAt:{$gt:now}}).toArray();
-  const source = product.code === 'all_access' && upgradeSource(rows, now);
-  const purchase = source && await orders().findOne({_id:source.purchaseId, ownerId, domainIds,
-    ...grantScope(), state:'paid', refundReview:{$ne:true}, 'product.code':'website_analytics',
-    'product.currency':product.currency});
-  const startsAt = purchase ? now : periodStart(product,rows,now,selection.immediate);
-  const expiresAt = product.validityDays ? new Date(+startsAt+product.validityDays*86400000) : null;
-  const creditPaise = purchase ? upgradeCredit(source,purchase.product.amountPaise,now) : 0;
-  return {mode:assertPaymentMode(),startsAt,expiresAt,amountPaise:product.amountPaise-creditPaise,
-    ...(purchase && {upgradeFrom:source.purchaseId,creditPaise,listAmountPaise:product.amountPaise,
-      originalAmountPaise:purchase.product.amountPaise,originalExpiresAt:source.expiresAt,
-      originalStartsAt:source.startsAt,remainingEvents:Math.max(0,source.limits.analyticsEvents-(source.used?.analyticsEvents ?? 0)),
-      totalEvents:source.limits.analyticsEvents}),
+  const startsAt = periodStart(product,rows,now);
+  const expiresAt = new Date(+startsAt+product.validityDays*86400000);
+  return {mode:assertPaymentMode(),startsAt,expiresAt,amountPaise:product.amountPaise,
+    ...(product.features.siteAudit && {auditStartsAt:now,auditExpiresAt:new Date(+now+product.validityDays*86400000)}),
     currency:product.currency,taxPaise:0};
 }
 
@@ -119,13 +105,11 @@ export async function createOrder(ownerId,input) {
   }
   const existing = await orders().findOne({_id,ownerId});
   if (existing) return reuse(existing);
-  const pricing = code === 'all_access' ? await quote(ownerId,selection,catalog) : catalog;
-  if (pricing.upgradeFrom !== upgradeFrom || ((upgradeFrom || expectedAmountPaise !== undefined) &&
-      pricing.amountPaise !== expectedAmountPaise)) throw ApiError.conflict('Price changed. Review the updated total.');
-  const product = upgradeFrom ? {...catalog,amountPaise:pricing.amountPaise,
-    listAmountPaise:catalog.amountPaise,creditPaise:pricing.creditPaise} : catalog;
+  if (upgradeFrom || immediate || (expectedAmountPaise !== undefined && expectedAmountPaise !== catalog.amountPaise))
+    throw ApiError.conflict('Review the full price and scheduled period before paying.');
+  const product = catalog;
   const order = { _id, ownerId, product, domainIds, immediate, paymentMode: assertPaymentMode(), key: process.env.RAZORPAY_KEY_ID,
-     ...(upgradeFrom && {upgrade:pricing}), state: 'creating', createdAt: new Date() };
+    state:'creating', createdAt:new Date() };
   try {
     await orders().insertOne(order);
   } catch (error) {
@@ -165,12 +149,24 @@ export function paymentState(order, payment, id) {
   return 'paid';
 }
 
+// Use the order snapshot even if the catalog has since changed.
+export function splitPurchase(grant, days) {
+  if (grant.version !== 2 || grant.code !== 'all_access') return [grant];
+  const {analyticsPageviews, retentionDays, graceDays, ...audit} = grant.limits;
+  return [
+    {...grant, productKey:'website_analytics', features:{...grant.features,siteAudit:false,lighthouse:false},
+      limits:{websites:grant.limits.websites,analyticsPageviews,retentionDays,graceDays}},
+    {...grant, _id:grant._id+':audit', productKey:'site_audit', features:{...grant.features,analytics:false},
+      limits:audit, startsAt:grant.createdAt, expiresAt:new Date(+grant.createdAt+days*86400000)}
+  ];
+}
+
 export function periodStart(product, rows, now, immediate = false) {
   if (!product.validityDays) return now;
   const paid = rows.filter(g => !g.revokedAt && !g.trial && g.code !== 'DOMAIN_TRIAL' &&
     g.expiresAt > now && ((product.features.analytics && g.features.analytics) ||
     (product.features.seo && g.features.seo)));
-  if (immediate && product.code === 'website_analytics' && paid.length &&
+  if (product.version === 1 && immediate && product.code === 'website_analytics' && paid.length &&
     paid.every(g => g.startsAt <= now && g.used?.analyticsEvents >= g.limits.analyticsEvents)) return now;
   return new Date(Math.max(+now,...paid.map(g=>+g.expiresAt)));
 }
@@ -183,7 +179,7 @@ async function reconcile(order, id, fetched) {
     await orders().updateOne({_id:order._id,state:'ready'},{$set:{lastAttempt:{id,state,at:new Date()}}});
     return { state };
   }
-  return mongoose.connection.transaction(async session => {
+  const result = await mongoose.connection.transaction(async session => {
     const current = await orders().findOne({ _id: order._id }, { session });
     if (!current || (current.paymentId && current.paymentId !== id)) {
       throw ApiError.conflict('Conflicting payment. Review required.');
@@ -221,13 +217,14 @@ async function reconcile(order, id, fetched) {
         await grants().updateOne({_id:source._id},{$set:{revokedAt:now,upgradedBy:current._id}},{session});
       }
       const startsAt = current.upgrade ? now : periodStart(current.product,rows,now,current.immediate);
-      await grants().insertOne({
+      const grant = {
         _id, paymentMode, code, name, version, limits, features, ownerId, domainIds, purchaseId:current._id,
         startsAt, expiresAt: validityDays == null ? null : new Date(+startsAt + validityDays * 86400000),
-        used: {}, createdAt:now
-      }, {session});
+        used: {}, createdAt:now, updatedAt:now
+      };
+      await grants().insertMany(splitPurchase(grant,validityDays), {session});
     } else {
-      await grants().updateOne({ _id }, { $set: { revokedAt: now } }, { session });
+      await grants().updateMany({ purchaseId:current._id,ownerId:current.ownerId }, { $set: { revokedAt: now,updatedAt:now } }, {session});
       if (current.upgrade && !current.upgradeReview) {
         const purchaseId = current.upgrade.upgradeFrom;
         if (await orders().findOne({_id:purchaseId,state:'paid',refundReview:{$ne:true}},{session})) {
@@ -238,6 +235,17 @@ async function reconcile(order, id, fetched) {
     }
     return { state };
   });
+  console.info(JSON.stringify({event:'billing.reconciled',order:order._id,mode:order.paymentMode,
+    state:result.state,refundPaise:remote.amount_refunded}));
+  return result;
+}
+
+// Dismissal is informative only. A later verified capture always wins.
+export async function dismissCheckout(ownerId,input) {
+  const {orderId} = parse(z.object({orderId:z.string().regex(/^order_[a-zA-Z0-9]{1,64}$/)}).strict(),input);
+  await orders().updateOne({ownerId,providerId:orderId,paymentMode:assertPaymentMode(),state:'ready'},
+    {$set:{dismissedAt:new Date()}});
+  return {success:true};
 }
 
 export async function verifyCheckout(ownerId, input) {

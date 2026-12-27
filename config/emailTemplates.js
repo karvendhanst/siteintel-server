@@ -93,21 +93,21 @@ export function analyticsEmail(kind,host,grant,deletion) {
   const expired = kind === 'expiry';
   const full = kind === 'full';
   const title = expired ? 'Your Analytics access has expired' :
-    full ? 'You’ve used all your events' : 'You’ve used at least 80% of your events';
+    full ? 'You’ve used all your Analytics allowance' : 'You’ve used at least 80% of your Analytics allowance';
   const format = n => n.toLocaleString('en-IN');
   const value = expired ? new Intl.DateTimeFormat('en-IN',{
     timeZone:'Asia/Kolkata',dateStyle:'medium',timeStyle:'medium'
   }).format(deletion)+' IST' :
-    format(grant.used.analyticsEvents)+' of '+format(grant.limits.analyticsEvents);
+    format(grant.used.analyticsPageviews ?? grant.used.analyticsEvents ?? 0)+' of '+format(grant.limits.analyticsPageviews ?? grant.limits.analyticsEvents);
   return template({
     subject:'SiteIntel Analytics: '+title+' · '+host,category:'WEBSITE ANALYTICS',title,
-    preview:expired?'Renew to keep your analytics data.':'Check your event allowance for '+host+'.',
+    preview:expired?'Renew to keep your analytics data.':'Check your usage allowance for '+host+'.',
     body:expired ? 'Renew Analytics for '+host+' to keep your existing data.' :
-      'Here’s the event usage for your current plan on '+host+'.',
-    label:expired?'Earliest scheduled deletion':'Events used',value,
+      'Here’s the usage for your current plan on '+host+'.',
+    label:expired?'Earliest scheduled deletion':grant.limits.analyticsPageviews ? 'Pageviews used' : 'Events used',value,
     note:expired?'Without renewal, your analytics data may be deleted on or after this date.':
       full?'Review your plans in Billing & Usage to resume tracking.':
-      'Tracking pauses when your available events run out. Check your remaining allowance in Billing & Usage.',
+      'Tracking pauses when your allowance runs out. Check your remaining allowance in Billing & Usage.',
     footer:'You’re receiving this notice because you manage '+host+' in SiteIntel.',
     url:billingLink()
   });

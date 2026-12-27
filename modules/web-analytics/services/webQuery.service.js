@@ -137,7 +137,7 @@ export const buildWebQuery = async (req) => {
       )
     : null;
 
-  const policy = website ? await analyticsPolicy(website.domainId, ownerObjectId) : null;
+  const policy = website ? await analyticsPolicy(website.domainId, ownerObjectId,null,'history') : null;
   previousRange = restrictRanges(currentRange, previousRange, policy);
   const { interval, allowed: allowedIntervals } = resolveInterval(params.interval, currentRange);
   const limit = Math.min(Math.max(toInt(params.limit, DEFAULT_LIMIT), 1), MAX_LIMIT);

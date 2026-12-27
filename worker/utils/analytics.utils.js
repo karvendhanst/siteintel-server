@@ -8,13 +8,13 @@ import {
 import { normalizeIp, publicIp } from '../../utils/analytics/clientIp.js';
 import { cityDatabase } from './cityDatabase.js';
 
-const unknownGeo = (label = 'Unknown') => ({
+const unknownGeo = () => ({
   provider: null,
   ip: null,
-  country: label,
+  country: 'Unknown',
   countryCode: null,
-  region: label,
-  city: label,
+  region: 'Unknown',
+  city: 'Unknown',
   lat: 0,
   lng: 0,
   isp: null,
@@ -37,7 +37,7 @@ const countries = new Intl.DisplayNames(['en'], { type:'region' });
 export async function resolveGeoLocation(value, load = cityDatabase) {
   const ip = normalizeIp(value);
   if (!ip) return unknownGeo();
-  if (!publicIp(ip)) return { ...unknownGeo('Localhost'), ip };
+  if (!publicIp(ip)) return { ...unknownGeo(), ip };
   const db = await load();
   const record = db?.get(ip);
   const code = record?.country?.iso_code;

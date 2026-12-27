@@ -22,15 +22,15 @@ export async function invoiceFor(ownerId, paymentId) {
     state:{$in:['paid','refunded']}
   });
   if (!order) throw ApiError.notFound('Invoice unavailable.');
-  const [user,site,grant] = await Promise.all([
+  const [user,site,grants] = await Promise.all([
     User.findById(ownerId).select('email').lean(),
     Domain.findOne({ownerId,domainId:order.domainIds[0]}).select('host').lean(),
-    mongoose.connection.collection('billing_grants').findOne({ownerId,purchaseId:order._id})
+    mongoose.connection.collection('billing_grants').find({ownerId,purchaseId:order._id}).toArray()
   ]);
-  return renderInvoice(order,{email:user?.email,host:site?.host,grant,mode});
+  return renderInvoice(order,{email:user?.email,host:site?.host,grant:grants.find(g=>g.features?.analytics) || grants[0],audit:grants.find(g=>g.productKey==="site_audit"),mode});
 }
 
-export function renderInvoice(order,{email,host,grant,mode}) {
+export function renderInvoice(order,{email,host,grant,audit,mode}) {
   const {product:p,paidAt,refundedAt,paymentId,providerId} = order;
   const refund = order.state === 'refunded' ? p.amountPaise : order.amountRefunded || 0;
   const status = order.state === 'refunded' ? 'Refunded' : order.upgradeReview ? 'Under review' :
@@ -72,7 +72,8 @@ export function renderInvoice(order,{email,host,grant,mode}) {
   text(money(p.listAmountPaise ?? p.amountPaise),398,321,136,11,navy,true,'right');
   const period = grant?.expiresAt ? date(grant.startsAt)+' to '+date(grant.expiresAt) :
     p.validityDays ? p.validityDays+' days' : p.code==='site_audit'?'Single audit credit':'';
-  if (period) text(period,60,346,450,10,muted);
+  if (period) text((audit?'Analytics: ':'')+period,60,344,450,10,muted);
+  if (audit) text('Audit pack: '+date(audit.startsAt)+' to '+date(audit.expiresAt),60,360,450,10,muted);
   rule(379);
   let y=402;
   function line(label,value) {

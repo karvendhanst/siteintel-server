@@ -1,3 +1,4 @@
+import { trialHostKey } from './hostKey.js';
 import { sendCode, withVerifiedCode } from '../../auth/services/emailOtp.js';
 import mongoose from 'mongoose';
 import { randomBytes, createHash } from 'node:crypto';
@@ -32,15 +33,22 @@ export async function verifyEmail(ownerId, { code }) {
   });
 }
 
-export async function trialStatus(ownerId) {
+const hosts = () => mongoose.connection.collection('billing_trial_hosts');
+
+export async function trialStatus(ownerId,domainId) {
   const user = await User.findById(ownerId).select('emailVerifiedAt').lean();
   const used = await claims().find({ ownerId, state:'active' }).project({code:1}).toArray();
-  return { emailVerified: !!user?.emailVerifiedAt, websiteLimit, used: used.map(t=>t.code) };
+  if (domainId) {
+    const {host} = await verifiedDomain(ownerId,domainId);
+    const keys = ['website_analytics','site_audit'].map(code=>trialHostKey(host,code));
+    used.push(...await hosts().find({_id:{$in:keys}}).project({code:1}).toArray());
+  }
+  return { emailVerified: !!user?.emailVerifiedAt, websiteLimit, used: [...new Set(used.map(t=>t.code))] };
 }
 export async function startTrial(ownerId,{domainId,code}) {
   if (code !== 'website_analytics') throw ApiError.forbidden('TRIAL_NOT_AVAILABLE');
   const domain = await verifiedDomain(ownerId, domainId);
-  const status = await trialStatus(ownerId);
+  const status = await trialStatus(ownerId,domainId);
   if (!status.emailVerified) throw ApiError.forbidden('Verify your email first.');
   if (status.used.includes(code)) throw ApiError.conflict('TRIAL_ALREADY_USED');
   const nonce = randomBytes(32).toString('hex');
@@ -57,10 +65,10 @@ export async function startTrial(ownerId,{domainId,code}) {
   return { url:url.href };
 }
 
-export async function activateTrial(ownerId,domainId,code,session,nonce) {
+export async function activateTrial(ownerId,domainId,code,session) {
   const p = byCode[code];
   if (!p?.available || !p.active || !p.trial) throw ApiError.forbidden('TRIAL_NOT_AVAILABLE');
-  await verifiedDomain(ownerId,domainId,session);
+  const {host} = await verifiedDomain(ownerId,domainId,session);
   if (!await User.exists({_id:ownerId,emailVerifiedAt:{$ne:null}}).session(session)) throw ApiError.forbidden('Verify your email first.');
   await mongoose.connection.collection('users').updateOne({_id:new mongoose.Types.ObjectId(ownerId)},
     {$inc:{billingRevision:1}},{session});
@@ -68,17 +76,13 @@ export async function activateTrial(ownerId,domainId,code,session,nonce) {
   const startsAt = new Date();
   const expiresAt = p.trial.hours ? new Date(+startsAt+p.trial.hours*3600000) : null;
   const record = {ownerId,domainId,code,state:'active',startsAt,expiresAt};
-  if (code === 'website_analytics') {
-    if (typeof nonce !== 'string' || nonce.length !== 64) throw ApiError.forbidden('Invalid setup link.');
-    const result = await claims().updateOne({_id,domainId,state:'pending',digest:hash(nonce),expiresAt:{$gt:startsAt}},
-      {$set:record,$unset:{digest:1}},{session});
-    if (!result.modifiedCount) throw ApiError.conflict('Invalid or expired setup link.');
-  } else {
-    if (await claims().findOne({_id},{session})) throw ApiError.conflict('TRIAL_ALREADY_USED');
-    await claims().insertOne({_id,...record},{session});
-  }
+  const hostKey = trialHostKey(host,code);
+  if (await hosts().findOne({_id:hostKey},{session}) || await claims().findOne({_id,state:'active'},{session}))
+    throw ApiError.conflict('TRIAL_ALREADY_USED');
+  await hosts().insertOne({_id:hostKey,code,trialId:_id,createdAt:startsAt},{session});
+  await claims().updateOne({_id},{$set:{...record,hostKey},$unset:{digest:1}},{session,upsert:true});
   const grant = { _id:'trial:'+_id, ownerId, domainIds:[domainId], code, trial:true, trialId:_id,
-    name:p.name,version:p.version,features:p.features,limits:{...p.limits,...p.trial},used:{},startsAt,expiresAt };
+    createdAt:startsAt,updatedAt:startsAt,name:p.name,version:p.version,features:p.features,limits:{...p.limits,...p.trial},used:{},startsAt,expiresAt };
   await grants().insertOne(grant,{session});
   return grant;
 }
@@ -88,6 +92,9 @@ export async function confirmSetup(req,res) {
   const origin = req.get('origin');
   const expected = new URL(domain_url);
   if (origin !== expected.origin && origin !== expected.protocol+'//www.'+expected.host) throw ApiError.forbidden('Invalid setup origin.');
-  await mongoose.connection.transaction(session=>activateTrial(ownerId,domainId,'website_analytics',session,req.body.nonce));
+  // Legacy setup links verify installation only. Collection starts the trial.
+  if (typeof req.body.nonce !== 'string' || !await claims().findOne({
+    _id:key(ownerId,'website_analytics'),domainId,state:'pending',digest:hash(req.body.nonce),expiresAt:{$gt:new Date()}
+  })) throw ApiError.conflict('Invalid or expired setup link.');
   res.sendStatus(204);
 }

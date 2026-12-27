@@ -160,12 +160,23 @@ export class DomainService {
     });
 
     const now = new Date();
-    const updated = await DomainRepository.updateByDomainId(domainId, ownerId, {
+    const updated = await mongoose.connection.transaction(async session=>{
+      if (result.verified && domain.verificationStatus !== 'verified') {
+        // Serialize successful verifications without letting a pending registration block the owner.
+        await mongoose.connection.collection('domain_host_locks').updateOne({_id:domain.host},
+          {$inc:{revision:1}},{session,upsert:true});
+        const duplicate = await mongoose.connection.collection('analytics_domains').findOne({
+          domainId:{$ne:domainId},host:domain.host,isActive:true,verificationStatus:'verified'
+        },{session});
+        if (duplicate) throw ApiError.conflict('This website is already verified in another account.');
+      }
+      return DomainRepository.updateByDomainId(domainId, ownerId, {
       verificationMethod: method,
       verificationStatus: result.verified ? 'verified' : 'failed',
       ...(result.verified && { verifiedAt: domain.verifiedAt || now }),
       lastCheckedAt: now,
       verificationError: result.verified ? null : result.error || 'Verification failed',
+      });
     });
 
     if (!updated) throw ApiError.notFound('Domain not found');
